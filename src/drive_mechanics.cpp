@@ -6,6 +6,7 @@
 #include "hardware/gpio.h"
 #include "i2s.h"
 #include "cmd.h"
+#include "picostation.h"
 #include "values.h"
 #include "logging.h"
 
@@ -163,7 +164,8 @@ bool __time_critical_func(picostation::DriveMechanics::servo_valid)()
 
 void __time_critical_func(picostation::DriveMechanics::moveSled)(picostation::MechCommand &mechCommand)
 {
-    const uint64_t now = time_us_64();
+    // Direct timer register read in RAM avoids XIP/Flash veneer during seeks.
+    const uint64_t now = picostation::fastTimeUs64();
     if ((now - m_sledTimer) > c_MaxTrackMoveTime)
     {
         bool toggleCout = false;
@@ -251,7 +253,8 @@ void __time_critical_func(picostation::DriveMechanics::startSled)(bool rev, bool
 {
     const uint32_t irq = save_and_disable_interrupts();
     cur_track_counter = 0;
-    m_sledTimer = time_us_64();
+    // Direct timer register read in RAM avoids XIP/Flash veneer inside XLAT ISR.
+    m_sledTimer = picostation::fastTimeUs64();
     m_sledRev = rev;
     m_sledBrake = isBrake;
     sled_work = true;

@@ -533,29 +533,28 @@ out:
 }
 
 #if FF_FS_READONLY == 0
+static bool sd_wait_ready_us(uint32_t timeout_us) {
+    const uint64_t start = time_us_64();
+    while ((time_us_64() - start) < (uint64_t)timeout_us) {
+        if (spi_read_byte() == 0xFF) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int write_data(uint8_t tag, size_t bytes, const uint8_t *buf) {
     uint8_t rv;
-    int i = 0;
-    //const uint8_t *ptr = buf;
 
-    /* Wait for the card to be ready for our data */
+    /* Wait for the card to be ready for our data (500 ms per SD spec) */
     spi_write_byte(SPI_FILL_CHAR);
-    
-    do {
-        rv = spi_read_byte();
-        ++i;
-    } while(rv != 0xFF && i < WRITE_RETRIES);
-
-    if(rv != 0xFF) {
+    if (!sd_wait_ready_us(500000u)) {
         return -1;
-	}
+    }
 
     spi_write_byte(tag);
 
     /* Send the data. */
-    /*while(bytes--) {
-        spi_write_byte(*ptr++);
-    }*/
     spi_write_blocking(spi1, buf, bytes);
 
     /* Write out the block's crc */
@@ -564,17 +563,21 @@ static int write_data(uint8_t tag, size_t bytes, const uint8_t *buf) {
 
     /* Make sure the card accepted the block */
     rv = spi_read_byte();
-    
-    if((rv & 0x1F) != 0x05) {
+
+    if ((rv & 0x1F) != 0x05) {
         return -1;
-	}
+    }
+
+    /* Wait for card programming busy (DAT0 low) to complete */
+    if (!sd_wait_ready_us(500000u)) {
+        return -1;
+    }
 
     return 0;
 }
 
 int sd_write_blocks(uint32_t block, size_t count, const uint8_t *buf) {
-    int rv = 0, i = 0;
-    uint8_t byte;
+    int rv = 0;
 
     if(!initted) {
         return -1;
@@ -594,7 +597,7 @@ int sd_write_blocks(uint32_t block, size_t count, const uint8_t *buf) {
             goto out;
         }
 
-        /* Read the block back */
+        /* Write the block */
         if(write_data(0xFE, 512, buf)) {
             rv = -1;
             goto out;
@@ -626,17 +629,16 @@ int sd_write_blocks(uint32_t block, size_t count, const uint8_t *buf) {
 
         /* Write the end data token. */
         spi_write_byte(SPI_FILL_CHAR);
-        do {
-            byte = spi_read_byte(SPI_FILL_CHAR);
-            ++i;
-        } while(byte != 0xFF && i < WRITE_RETRIES);
-
-        if(byte != 0xFF) {
+        if (!sd_wait_ready_us(500000u)) {
             rv = -1;
             goto out;
         }
 
         spi_write_byte(0xFD);
+        spi_write_byte(SPI_FILL_CHAR);
+        if (!sd_wait_ready_us(500000u)) {
+            rv = -1;
+        }
     }
 
 out:
@@ -700,11 +702,17 @@ DRESULT disk_write(const BYTE *buff, /* Data to be written */
                    UINT count        /* Number of sectors to write */
 )
 {
-	if(sd_write_blocks(sector, count, buff)) {
-		return RES_ERROR;
-	}
-	
-	return RES_OK;
+    if (sd_write_blocks(sector, count, buff)) {
+        /* One physical SPI recovery attempt without disturbing FatFS state */
+        sd_deinit();
+        if (sd_init() == 0 && sd_write_blocks(sector, count, buff) == 0) {
+            return RES_OK;
+        }
+        initted = false;
+        return RES_ERROR;
+    }
+
+    return RES_OK;
 }
 
 #endif
@@ -744,8 +752,16 @@ DRESULT __not_in_flash_func(disk_ioctl)(BYTE cmd,  /* Control code */
         }
         
         case CTRL_SYNC: {
-            return RES_OK;
-		}
+            if (!initted) {
+                return RES_NOTRDY;
+            }
+            spi_set_cs(CS_ON);
+            spi_write_byte(SPI_FILL_CHAR);
+            bool ok = sd_wait_ready_us(500000u);
+            spi_set_cs(CS_OFF);
+            spi_write_byte(SPI_FILL_CHAR);
+            return ok ? RES_OK : RES_ERROR;
+        }
         
         default:
             return RES_PARERR;

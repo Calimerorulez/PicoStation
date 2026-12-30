@@ -20,6 +20,7 @@
 #include "gpu.h"
 #include "pm_config.h"
 #include "pm_lang.h"
+#include "pm_mcbackup.h"
 #include "pm_memcard.h"
 #include "pm_memcard_core.h"
 #include "pm_proto.h"
@@ -43,13 +44,315 @@ extern uint16_t pmLoadDirectoryListing(uint8_t cmd, uint16_t arg);
 #define MCMAN_OWMC_RESTORE_MS 400000
 #define MCMAN_DEFAULT_ID      "PICO-00001"
 
+typedef struct {
+    const char *nothingMove;
+    const char *nothingCopy;
+    const char *slotMissingFmt;
+    const char *slotUnfmtFmt;
+    const char *invalidSave;
+    const char *noSpace;
+    const char *errOverwrite;
+    const char *noRam;
+    const char *errReadBlk;
+    const char *errRemoveSrc;
+    const char *saveMoved;
+    const char *saveCopied;
+    const char *skippedFmt;
+    const char *movedSg;
+    const char *movedPl;
+    const char *copiedSg;
+    const char *copiedPl;
+    const char *batchDoneFmt;
+    const char *delMultiFmt;
+    const char *delOne;
+    const char *errDelMulti;
+    const char *errDelOne;
+    const char *fmtOk;
+    const char *fmtErr;
+    const char *idMountedFmt;
+    const char *idUnavail;
+    const char *idDefaultRestored;
+    const char *hdrMissing;
+    const char *hdrUnfmt;
+    const char *hdrSelFmt;
+    const char *hdrFreeFmt;
+    const char *emptyNoCard;
+    const char *emptyUnfmt;
+    const char *emptyNoSaves;
+    const char *detInsertCard;
+    const char *detUnfmtFmt;
+    const char *detEmptyCard;
+    const char *detSelFmt;
+    const char *detSelHintFmt;
+    const char *detBlkInfoFmt;
+    const char *blkSg;
+    const char *blkPl;
+    const char *actTitleSelFmt;
+    const char *actTitleSlotFmt;
+    const char *actCopyNFmt;
+    const char *actCopyFmt;
+    const char *actMoveNFmt;
+    const char *actMoveFmt;
+    const char *actDelNFmt;
+    const char *actDel1;
+    const char *actDel;
+    const char *actClearSel;
+    const char *actFormat;
+    const char *actSdBackup;
+    const char *actSdRestore;
+    const char *cancel;
+    const char *cfmFmtTitle;
+    const char *cfmFmtLine1Fmt;
+    const char *cfmFmtLine2;
+    const char *cfmOvwTitle;
+    const char *cfmOvwMulti;
+    const char *cfmOvwOne;
+    const char *cfmOvwLine2;
+    const char *cfmDelMultiFmt;
+    const char *cfmDelBlocksFmt;
+    const char *cfmDelOneTitle;
+    const char *cfmDelFallback;
+    const char *cfmAreYouSure;
+    const char *no;
+    const char *yes;
+    const char *verifShort;
+    const char *verifLong;
+    const char *moving;
+    const char *copying;
+    const char *copyBlkFmt;
+    const char *sdTitle;
+    const char *tgtBoth;
+    const char *tgtSlot1;
+    const char *tgtSlot2;
+    const char *footMountFmt;
+    const char *footUpFmt;
+    const char *footTarget;
+    const char *footPage;
+    const char *footActionsFmt;
+    const char *footMountGame;
+    const char *footExitFmt;
+} McManStrings;
+
+static const McManStrings s_mcUi[6] = {
+    /* 0: PT-BR */
+    {
+        "Nada para mover", "Nada para copiar", "Slot %d ausente", "Slot %d n\xe3""o formatado",
+        "Save inv\xe1""lido", "Espa\xe7""o insuficiente no destino", "Erro ao substituir save",
+        "Sem mem\xf3""ria RAM", "Erro ao ler bloco", "Copiado, erro ao remover origem",
+        "Save movido!", "Save copiado!", "%d %s (%d j\xe1"" existiam)",
+        "movido", "movidos", "copiado", "copiados", "%d saves %s!",
+        "%d saves apagados!", "Save apagado!", "Erro ao apagar saves", "Erro ao apagar save",
+        "Cart\xe3""o formatado!", "Erro ao formatar", "ID montado: %s",
+        "Game ID indispon\xed""vel", "ID padr\xe3""o restaurado",
+        "Ausente", "N/Fmt", "%d sel.", "%d/15 liv.",
+        "Sem cart\xe3""o", "N\xe3""o formatado", "Cart\xe3""o vazio",
+        "Insira um Memory Card no slot selecionado.",
+        "Cart\xe3""o n\xe3""o formatado. Pressione %c para formatar.",
+        "Nenhum save neste cart\xe3""o (15 blocos livres).",
+        "%d save(s) selecionado(s) (%d bloco(s))",
+        "%c A\xe7\xf5""es  |  \x90 %s  |  \x8d/\x8e todos",
+        "%u %s  |  \xcd""cone %uf", "bloco", "blocos",
+        "A\xe7\xf5""es - %d sel.", "A\xe7\xf5""es - Slot %d",
+        "Copiar %d p/ Slot %d", "Copiar para Slot %d",
+        "Mover %d p/ Slot %d", "Mover para Slot %d",
+        "Apagar %d saves", "Apagar 1 save", "Apagar Save",
+        "Limpar sele\xe7\xe3""o", "Formatar Memory Card", "Fazer Backup para o SD", "Restaurar do SD",
+        "Cancelar",
+        "Formatar Memory Card?", "Todos os saves do Slot %d", "ser\xe3""o apagados. Tem certeza?",
+        "Substituir Save?", "Saves j\xe1"" existem no destino.", "O save no destino j\xe1"" existe.",
+        "Deseja substituir?",
+        "Apagar %d saves?", "%d blocos ser\xe3""o liberados.",
+        "Apagar Save?", "Save selecionado", "Tem certeza?", "N\xe3""o", "Sim",
+        "Verif.", "Verificando", "Movendo", "Copiando", "%s bloco %d/%d...",
+        "Selecionar Jogo do SD", "Alvo: Ambos", "Alvo: Slot 1", "Alvo: Slot 2",
+        "%c Montar", "%c Subir", "\x88 \x89 Alvo", "\x8d \x8e P\xe1""g",
+        "%c A\xe7\xf5""es", "\x95 Montar Jogo", "%c Sair"
+    },
+    /* 1: EN */
+    {
+        "Nothing to move", "Nothing to copy", "Slot %d missing", "Slot %d unformatted",
+        "Invalid save", "Not enough space on target", "Error overwriting save",
+        "Out of RAM", "Error reading block", "Copied, failed removing source",
+        "Save moved!", "Save copied!", "%d %s (%d already existed)",
+        "moved", "moved", "copied", "copied", "%d saves %s!",
+        "%d saves deleted!", "Save deleted!", "Error deleting saves", "Error deleting save",
+        "Card formatted!", "Format error", "Mounted ID: %s",
+        "Game ID unavailable", "Default ID restored",
+        "Missing", "Unfmt", "%d sel.", "%d/15 free",
+        "No card", "Unformatted", "Empty card",
+        "Insert a Memory Card in the selected slot.",
+        "Card unformatted. Press %c to format.",
+        "No saves on this card (15 free blocks).",
+        "%d save(s) selected (%d block(s))",
+        "%c Actions  |  \x90 %s  |  \x8d/\x8e all",
+        "%u %s  |  Icon %uf", "block", "blocks",
+        "Actions - %d sel.", "Actions - Slot %d",
+        "Copy %d to Slot %d", "Copy to Slot %d",
+        "Move %d to Slot %d", "Move to Slot %d",
+        "Delete %d saves", "Delete 1 save", "Delete Save",
+        "Clear selection", "Format Memory Card", "Backup to SD", "Restore from SD",
+        "Cancel",
+        "Format Memory Card?", "All saves in Slot %d", "will be erased. Are you sure?",
+        "Overwrite Save?", "Saves already exist on target.", "Save already exists on target.",
+        "Replace it?",
+        "Delete %d saves?", "%d blocks will be freed.",
+        "Delete Save?", "Selected save", "Are you sure?", "No", "Yes",
+        "Verif.", "Verifying", "Moving", "Copying", "%s block %d/%d...",
+        "Select Game from SD", "Target: Both", "Target: Slot 1", "Target: Slot 2",
+        "%c Mount", "%c Up", "\x88 \x89 Target", "\x8d \x8e Page",
+        "%c Actions", "\x95 Mount Game", "%c Exit"
+    },
+    /* 2: DE */
+    {
+        "Nichts zu verschieben", "Nichts zu kopieren", "Slot %d fehlt", "Slot %d unformatiert",
+        "Ung\xfc""ltiger Save", "Zu wenig Platz am Ziel", "Fehler beim \xdc""berschreiben",
+        "Zu wenig RAM", "Lesefehler bei Block", "Kopiert, Quelle nicht gel\xf6""scht",
+        "Save verschoben!", "Save kopiert!", "%d %s (%d vorhanden)",
+        "versch.", "versch.", "kopiert", "kopiert", "%d Saves %s!",
+        "%d Saves gel\xf6""scht!", "Save gel\xf6""scht!", "L\xf6""schfehler (Saves)", "L\xf6""schfehler (Save)",
+        "Karte formatiert!", "Formatierfehler", "ID gemountet: %s",
+        "Game ID nicht verf.", "Standard-ID aktiv",
+        "Fehlt", "Unfmt", "%d gew.", "%d/15 frei",
+        "Keine Karte", "Unformatiert", "Karte leer",
+        "Memory Card in den Slot einstecken.",
+        "Unformatiert. %c dr\xfc""cken zum Format.",
+        "Keine Saves (15 Bl\xf6""cke frei).",
+        "%d Save(s) gew\xe4""hlt (%d Block/Bl.)",
+        "%c Aktionen  |  \x90 %s  |  \x8d/\x8e alle",
+        "%u %s  |  Icon %uf", "Block", "Bl\xf6""cke",
+        "Aktionen - %d gew.", "Aktionen - Slot %d",
+        "Kopiere %d \x87 Slot %d", "Kopieren nach Slot %d",
+        "Versch. %d \x87 Slot %d", "Versch. nach Slot %d",
+        "%d Saves l\xf6""schen", "1 Save l\xf6""schen", "Save l\xf6""schen",
+        "Auswahl leeren", "Memory Card formatieren", "Backup auf SD", "Wiederh. von SD",
+        "Abbruch",
+        "Memory Card formatieren?", "Alle Saves in Slot %d", "werden gel\xf6""scht. Sicher?",
+        "Save \xfc""berschreiben?", "Saves existieren am Ziel.", "Save existiert am Ziel.",
+        "Wirklich ersetzen?",
+        "%d Saves l\xf6""schen?", "%d Bl\xf6""cke werden frei.",
+        "Save l\xf6""schen?", "Gew\xe4""hlter Save", "Sind Sie sicher?", "Nein", "Ja",
+        "Pr\xfc""f.", "Pr\xfc""fe", "Versch.", "Kopiere", "%s Block %d/%d...",
+        "Spiel von SD w\xe4""hlen", "Ziel: Beide", "Ziel: Slot 1", "Ziel: Slot 2",
+        "%c Mount", "%c Hoch", "\x88 \x89 Ziel", "\x8d \x8e Seite",
+        "%c Akt.", "\x95 Spiel mounten", "%c Ende"
+    },
+    /* 3: ES */
+    {
+        "Nada que mover", "Nada que copiar", "Falta el Slot %d", "Slot %d sin formato",
+        "Save inv\xe1""lido", "Sin espacio en destino", "Error al sobrescribir",
+        "Sin memoria RAM", "Error leyendo bloque", "Copiado, error borrando origen",
+        "\xa1""Save movido!", "\xa1""Save copiado!", "%d %s (%d ya exist\xed""an)",
+        "movido", "movidos", "copiado", "copiados", "\xa1""%d saves %s!",
+        "\xa1""%d saves borrados!", "\xa1""Save borrado!", "Error al borrar saves", "Error al borrar save",
+        "\xa1""Tarjeta formateada!", "Error al formatear", "ID montado: %s",
+        "Game ID no disponible", "ID por defecto restaurado",
+        "Ausente", "S/Fmt", "%d sel.", "%d/15 lib.",
+        "Sin tarjeta", "Sin formato", "Tarjeta vac\xed""a",
+        "Inserta una Memory Card en el slot.",
+        "Sin formato. Pulsa %c para formatear.",
+        "Sin saves en la tarjeta (15 libres).",
+        "%d save(s) elegido(s) (%d bloque(s))",
+        "%c Acciones  |  \x90 %s  |  \x8d/\x8e todo",
+        "%u %s  |  Icono %uf", "bloque", "bloques",
+        "Acciones - %d sel.", "Acciones - Slot %d",
+        "Copiar %d a Slot %d", "Copiar a Slot %d",
+        "Mover %d a Slot %d", "Mover a Slot %d",
+        "Borrar %d saves", "Borrar 1 save", "Borrar Save",
+        "Limpiar selecci\xf3""n", "Formatear Memory Card", "Backup a la SD", "Restaurar de SD",
+        "Cancelar",
+        "\xbf""Formatear Memory Card?", "Todos los saves del Slot %d", "se borrar\xe1""n. \xbf""Seguro?",
+        "\xbf""Sobrescribir Save?", "Los saves ya existen.", "El save ya existe.",
+        "\xbf""Deseas reemplazar?",
+        "\xbf""Borrar %d saves?", "Se liberar\xe1""n %d bloques.",
+        "\xbf""Borrar Save?", "Save elegido", "\xbf""Est\xe1""s seguro?", "No", "S\xed""",
+        "Verif.", "Verificando", "Moviendo", "Copiando", "%s bloque %d/%d...",
+        "Elegir Juego de la SD", "Dest: Ambos", "Dest: Slot 1", "Dest: Slot 2",
+        "%c Montar", "%c Subir", "\x88 \x89 Dest", "\x8d \x8e P\xe1""g",
+        "%c Acci\xf3""n", "\x95 Montar Juego", "%c Salir"
+    },
+    /* 4: FR */
+    {
+        "Rien \xe0"" d\xe9""placer", "Rien \xe0"" copier", "Slot %d absent", "Slot %d non format\xe9""",
+        "Save invalide", "Espace insuffisant", "Erreur de remplacement",
+        "RAM insuffisante", "Erreur lecture bloc", "Copi\xe9"", source non suppr.",
+        "Save d\xe9""plac\xe9"" !", "Save copi\xe9"" !", "%d %s (%d existants)",
+        "d\xe9""pl.", "d\xe9""pl.", "copi\xe9""", "copi\xe9""s", "%d saves %s !",
+        "%d saves suppr. !", "Save supprim\xe9"" !", "Erreur suppr. saves", "Erreur suppr. save",
+        "Carte format\xe9""e !", "Erreur formatage", "ID mont\xe9"": %s",
+        "Game ID indisponible", "ID par d\xe9""faut restaur\xe9""",
+        "Absent", "N/Fmt", "%d s\xe9""l.", "%d/15 lib.",
+        "Sans carte", "Non format\xe9""e", "Carte vide",
+        "Ins\xe9""rez une Memory Card dans le slot.",
+        "Non format\xe9""e. Appuyez %c pour formater.",
+        "Aucune sauvegarde (15 blocs libres).",
+        "%d save(s) s\xe9""l. (%d bloc(s))",
+        "%c Actions  |  \x90 %s  |  \x8d/\x8e tout",
+        "%u %s  |  Ic\xf4""ne %uf", "bloc", "blocs",
+        "Actions - %d s\xe9""l.", "Actions - Slot %d",
+        "Copier %d \x87 Slot %d", "Copier vers Slot %d",
+        "D\xe9""plac. %d \x87 Slot %d", "D\xe9""plac. vers Slot %d",
+        "Suppr. %d saves", "Suppr. 1 save", "Supprimer Save",
+        "Effacer s\xe9""lection", "Formater Memory Card", "Backup vers SD", "Restaurer de SD",
+        "Annuler",
+        "Formater la carte ?", "Toutes les saves Slot %d", "seront effac\xe9""es. S\xfb""r ?",
+        "\xc9""craser la save ?", "Des saves existent d\xe9""j\xe0"".", "La save existe d\xe9""j\xe0"".",
+        "Remplacer ?",
+        "Suppr. %d saves ?", "%d blocs seront lib\xe9""r\xe9""s.",
+        "Supprimer Save ?", "Save choisie", "\xca""tes-vous s\xfb""r ?", "Non", "Oui",
+        "V\xe9""rif.", "V\xe9""rif.", "D\xe9""pl.", "Copie", "%s bloc %d/%d...",
+        "Choisir Jeu sur SD", "Cible: Deux", "Cible: Slot 1", "Cible: Slot 2",
+        "%c Monter", "%c Haut", "\x88 \x89 Cible", "\x8d \x8e Page",
+        "%c Act.", "\x95 Monter Jeu", "%c Quitter"
+    },
+    /* 5: IT */
+    {
+        "Niente da spostare", "Niente da copiare", "Slot %d assente", "Slot %d non formattato",
+        "Save non valido", "Spazio insufficiente", "Errore sovrascrittura",
+        "RAM insufficiente", "Errore lettura blocco", "Copiato, errore rim. origine",
+        "Save spostato!", "Save copiato!", "%d %s (%d gi\xe0"" presenti)",
+        "spost.", "spost.", "copiato", "copiati", "%d save %s!",
+        "%d save eliminati!", "Save eliminato!", "Errore elim. save", "Errore elim. save",
+        "Card formattata!", "Errore formattaz.", "ID montato: %s",
+        "Game ID non disponibile", "ID predefinito riprist.",
+        "Assente", "N/Fmt", "%d sel.", "%d/15 lib.",
+        "Nessuna card", "Non formatt.", "Card vuota",
+        "Inserire una Memory Card nello slot.",
+        "Non formattata. Premi %c per formattare.",
+        "Nessun save presente (15 blocchi liberi).",
+        "%d save sel. (%d blocco/hi)",
+        "%c Azioni  |  \x90 %s  |  \x8d/\x8e tutti",
+        "%u %s  |  Icona %uf", "blocco", "blocchi",
+        "Azioni - %d sel.", "Azioni - Slot %d",
+        "Copia %d su Slot %d", "Copia su Slot %d",
+        "Sposta %d su Slot %d", "Sposta su Slot %d",
+        "Elimina %d save", "Elimina 1 save", "Elimina Save",
+        "Azzera selezione", "Formatta Memory Card", "Backup su SD", "Ripristina da SD",
+        "Annulla",
+        "Formattare la card?", "Tutti i save nello Slot %d", "verranno persi. Sei sicuro?",
+        "Sovrascrivere Save?", "I save esistono gi\xe0"".", "Il save esiste gi\xe0"".",
+        "Sostituire?",
+        "Eliminare %d save?", "%d blocchi liberati.",
+        "Elimina Save?", "Save scelto", "Sei sicuro?", "No", "S\xec""",
+        "Verif.", "Verifica", "Sposto", "Copio", "%s blocco %d/%d...",
+        "Scegli Gioco da SD", "Dest: Entr.", "Dest: Slot 1", "Dest: Slot 2",
+        "%c Monta", "%c Su", "\x88 \x89 Dest", "\x8d \x8e Pag",
+        "%c Azioni", "\x95 Monta Gioco", "%c Esci"
+    }
+};
+
+static const McManStrings *mcLang(void) {
+    return &s_mcUi[pmLangIndex6()];
+}
+
 typedef enum {
     MCM_STATE_BROWSE = 0,
     MCM_STATE_ACTIONS,
     MCM_STATE_CONFIRM_DEL,
     MCM_STATE_CONFIRM_FMT,
+    MCM_STATE_CONFIRM_OVERWRITE,
     MCM_STATE_COPYING,
-    MCM_STATE_SD_PICKER
+    MCM_STATE_SD_PICKER,
+    MCM_STATE_SD_BACKUP
 } McManState;
 
 typedef struct {
@@ -73,8 +376,12 @@ static uint8_t     s_removeDebounce[2];
 /* Sub-modal selection state */
 static int         s_actionSel = 0;
 static int         s_actionCount = 0;
-static int         s_actionIds[4];
+static int         s_actionIds[8];
 static int         s_confirmSel = 0; /* 0 = Nao (default), 1 = Sim */
+static bool        s_pendingMove = false;
+static int         s_conflictCount = 0;
+static bool        s_copyHasOldToDelete = false;
+static McSaveEntry s_copyOldSave;
 
 /* Atomic multi-block copy/move batch state (VBlank-paced: 1x 128B frame per VBlank) */
 static int         s_copySrcSlot = 0;
@@ -118,8 +425,10 @@ enum {
     ACT_COPY      = 1,
     ACT_DELETE    = 2,
     ACT_FORMAT    = 3,
-    ACT_MOVE      = 4,
-    ACT_CLEAR_SEL = 5
+    ACT_MOVE       = 4,
+    ACT_CLEAR_SEL  = 5,
+    ACT_SD_BACKUP  = 6,
+    ACT_SD_RESTORE = 7
 };
 
 static int countSelectedSaves(const McSlotState *st) {
@@ -297,14 +606,17 @@ static void buildActionsForActiveSlot(void) {
         if (countSelectedSaves(st) > 0) {
             s_actionIds[s_actionCount++] = ACT_CLEAR_SEL;
         }
-    } else if (st->present && !st->summary.formatted) {
+    }
+    if (st->present) {
+        s_actionIds[s_actionCount++] = ACT_SD_BACKUP;
+        s_actionIds[s_actionCount++] = ACT_SD_RESTORE;
         s_actionIds[s_actionCount++] = ACT_FORMAT;
     }
 }
 
 static void pollHotPlug(void) {
-    if ((s_animTick % 10u) != 0u) return;
-    int slot = (int)((s_animTick / 10u) & 1u);
+    if ((s_animTick % 15u) != 7u) return;
+    int slot = (int)((s_animTick / 15u) & 1u);
     bool nowPresent = pmMcPresentSlot(slot);
 
     if (s_slots[slot].present && !nowPresent) {
@@ -333,9 +645,39 @@ static void pollHotPlug(void) {
     }
 }
 
+static bool findSaveInDir(const uint8_t dirFrames[16][128], const char *prodCode, McSaveEntry *out) {
+    if (!dirFrames || !prodCode || prodCode[0] == '\0') return false;
+    McCardSummary sum;
+    if (!mc_parse_directory(dirFrames, &sum)) return false;
+    for (int i = 0; i < sum.saveCount; i++) {
+        if (strcmp(sum.saves[i].prodCode, prodCode) == 0) {
+            if (out) *out = sum.saves[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool deleteDirChainOnCard(int slot, uint8_t dirFrames[16][128], const McSaveEntry *sv) {
+    mc_delete_dir_chain(dirFrames, sv);
+    for (int k = 0; k < (int)sv->blockCount && k < 15; k++) {
+        uint8_t b = sv->chain[k];
+        if (b >= 1u && b <= 15u) {
+            if (!pmMcWriteFrame(slot, (uint16_t)b, dirFrames[b])) {
+                return false;
+            }
+            if (k + 1 < (int)sv->blockCount && k + 1 < 15) {
+                delayMicroseconds(25000);
+            }
+        }
+    }
+    return true;
+}
+
 static void prepareNextBatchItem(void) {
     const McSaveEntry *sv = &s_batchEntries[s_batchPos];
     int needed = (int)sv->blockCount;
+    s_copyHasOldToDelete = findSaveInDir(s_slots[s_copyDstSlot].dirFrames, sv->prodCode, &s_copyOldSave);
     (void)mc_find_free_blocks(s_slots[s_copyDstSlot].dirFrames, needed, s_copyDstBlocks);
     s_copyStep = 0;
     s_copyFrame = 0;
@@ -345,24 +687,28 @@ static void prepareNextBatchItem(void) {
     s_copyWaitTicks = 0;
 }
 
-static void startTransferSelected(bool isMove) {
+static void startTransferSelected(bool isMove, bool allowOverwrite) {
     int src = s_activeSlot;
     int dst = src ^ 1;
     McSlotState *stSrc = &s_slots[src];
     McSlotState *stDst = &s_slots[dst];
 
     if (!stSrc->present || !stSrc->summary.formatted || stSrc->summary.saveCount <= 0) {
-        setToast(isMove ? "Nada para mover" : "Nada para copiar", true);
+        setToast(isMove ? mcLang()->nothingMove : mcLang()->nothingCopy, true);
         s_state = MCM_STATE_BROWSE;
         return;
     }
     if (!stDst->present) {
-        setToast(dst == 0 ? "Slot 1 ausente" : "Slot 2 ausente", true);
+        char msg[40];
+        snprintf(msg, sizeof(msg), mcLang()->slotMissingFmt, dst + 1);
+        setToast(msg, true);
         s_state = MCM_STATE_BROWSE;
         return;
     }
     if (!stDst->summary.formatted) {
-        setToast(dst == 0 ? "Slot 1 n\xe3""o formatado" : "Slot 2 n\xe3""o formatado", true);
+        char msg[40];
+        snprintf(msg, sizeof(msg), mcLang()->slotUnfmtFmt, dst + 1);
+        setToast(msg, true);
         s_state = MCM_STATE_BROWSE;
         return;
     }
@@ -371,6 +717,9 @@ static void startTransferSelected(bool isMove) {
     s_batchCount = 0;
     s_batchSkipped = 0;
     int totalNeededBlocks = 0;
+    int conflictCount = 0;
+    int freedBlocks = 0;
+    McSaveEntry oldSaves[15];
 
     for (int i = 0; i < stSrc->summary.saveCount && i < 15; i++) {
         bool pick = (selCount > 0) ? ((stSrc->selectedMask & (uint16_t)(1u << i)) != 0u)
@@ -378,37 +727,70 @@ static void startTransferSelected(bool isMove) {
         if (!pick) continue;
 
         const McSaveEntry *sv = &stSrc->summary.saves[i];
-        if (mc_dir_has_prodcode(stDst->dirFrames, sv->prodCode)) {
-            s_batchSkipped++;
-            continue;
-        }
         int needed = (int)sv->blockCount;
         if (needed < 1 || needed > 15) {
-            setToast("Save inv\xe1""lido", true);
+            setToast(mcLang()->invalidSave, true);
             s_state = MCM_STATE_BROWSE;
             return;
+        }
+        McSaveEntry existing;
+        if (findSaveInDir(stDst->dirFrames, sv->prodCode, &existing)) {
+            oldSaves[conflictCount++] = existing;
+            freedBlocks += (int)existing.blockCount;
         }
         s_batchEntries[s_batchCount++] = *sv;
         totalNeededBlocks += needed;
     }
 
     if (s_batchCount == 0) {
-        setToast((selCount > 1) ? "Saves j\xe1"" existem no destino"
-                                : "Save j\xe1"" existe no destino", true);
+        setToast(isMove ? mcLang()->nothingMove : mcLang()->nothingCopy, true);
         s_state = MCM_STATE_BROWSE;
         return;
     }
 
-    if (totalNeededBlocks > stDst->summary.freeBlocks) {
-        setToast("Espa\xe7""o insuficiente no destino", true);
+    if (!allowOverwrite && conflictCount > 0) {
+        s_pendingMove = isMove;
+        s_conflictCount = conflictCount;
+        s_confirmSel = 0;
+        s_state = MCM_STATE_CONFIRM_OVERWRITE;
+        return;
+    }
+
+    if (totalNeededBlocks > stDst->summary.freeBlocks + freedBlocks) {
+        setToast(mcLang()->noSpace, true);
         s_state = MCM_STATE_BROWSE;
         return;
+    }
+
+    /* Card is nearly full: reclaim conflicting destination chains before writing.
+     * When free space suffices, old chains are removed atomically AFTER commit. */
+    if (allowOverwrite && conflictCount > 0 && totalNeededBlocks > stDst->summary.freeBlocks) {
+        for (int c = 0; c < conflictCount; c++) {
+            if (!deleteDirChainOnCard(dst, stDst->dirFrames, &oldSaves[c])) {
+                s_removeDebounce[dst] = 0;
+                scanSlot(dst);
+                clampSelection(stDst);
+                setToast(mcLang()->errOverwrite, true);
+                s_state = MCM_STATE_BROWSE;
+                return;
+            }
+            if (c + 1 < conflictCount) {
+                delayMicroseconds(25000);
+            }
+        }
+        if (!mc_parse_directory(stDst->dirFrames, &stDst->summary)) {
+            scanSlot(dst);
+            clampSelection(stDst);
+            setToast(mcLang()->errOverwrite, true);
+            s_state = MCM_STATE_BROWSE;
+            return;
+        }
     }
 
     freeCopyBuf();
     s_copyBuf = (uint8_t *)malloc(MC_BLOCK_SIZE);
     if (!s_copyBuf) {
-        setToast("Sem mem\xf3""ria RAM", true);
+        setToast(mcLang()->noRam, true);
         s_state = MCM_STATE_BROWSE;
         return;
     }
@@ -443,7 +825,7 @@ static void stepCopyState(void) {
             if (!pmMcReadBlock(s_copySrcSlot, srcBlk, s_copyBuf)) {
                 freeCopyBuf();
                 s_removeDebounce[s_copyDstSlot] = 0;
-                setToast("Erro ao ler bloco", true);
+                setToast(mcLang()->errReadBlk, true);
                 s_state = MCM_STATE_BROWSE;
                 return;
             }
@@ -574,6 +956,10 @@ static void stepCopyState(void) {
 
     if (ok) {
         memcpy(s_slots[s_copyDstSlot].dirFrames, newDir, sizeof(newDir));
+        if (s_copyHasOldToDelete) {
+            (void)deleteDirChainOnCard(s_copyDstSlot, s_slots[s_copyDstSlot].dirFrames, &s_copyOldSave);
+            s_copyHasOldToDelete = false;
+        }
         if (s_batchIsMove) {
             bool delOk = true;
             mc_delete_dir_chain(s_slots[s_copySrcSlot].dirFrames, sv);
@@ -600,7 +986,7 @@ static void stepCopyState(void) {
                 scanSlot(s_copySrcSlot);
                 clampSelection(&s_slots[s_copyDstSlot]);
                 clampSelection(&s_slots[s_copySrcSlot]);
-                setToast("Copiado, erro ao remover origem", true);
+                setToast(mcLang()->errRemoveSrc, true);
                 s_state = MCM_STATE_BROWSE;
                 return;
             }
@@ -626,20 +1012,21 @@ static void stepCopyState(void) {
             scanSlot(s_copySrcSlot);
             clampSelection(&s_slots[s_copySrcSlot]);
         }
+        const McManStrings *ui = mcLang();
         char msg[56];
         if (s_batchDone == 1 && s_batchSkipped == 0) {
-            setToast(s_batchIsMove ? "Save movido!" : "Save copiado!", false);
+            setToast(s_batchIsMove ? ui->saveMoved : ui->saveCopied, false);
         } else if (s_batchSkipped > 0) {
-            snprintf(msg, sizeof(msg), "%d %s (%d j\xe1"" existiam)",
+            snprintf(msg, sizeof(msg), ui->skippedFmt,
                      s_batchDone,
-                     s_batchIsMove ? (s_batchDone == 1 ? "movido" : "movidos")
-                                   : (s_batchDone == 1 ? "copiado" : "copiados"),
+                     s_batchIsMove ? (s_batchDone == 1 ? ui->movedSg : ui->movedPl)
+                                   : (s_batchDone == 1 ? ui->copiedSg : ui->copiedPl),
                      s_batchSkipped);
             setToast(msg, false);
         } else {
-            snprintf(msg, sizeof(msg), "%d saves %s!",
+            snprintf(msg, sizeof(msg), ui->batchDoneFmt,
                      s_batchDone,
-                     s_batchIsMove ? "movidos" : "copiados");
+                     s_batchIsMove ? ui->movedPl : ui->copiedPl);
             setToast(msg, false);
         }
     } else {
@@ -712,16 +1099,17 @@ static void executeDeleteSelected(void) {
     s_removeDebounce[s_activeSlot] = 0;
     scanSlot(s_activeSlot);
     clampSelection(st);
+    const McManStrings *ui = mcLang();
     if (ok) {
         if (delCount > 1) {
             char msg[32];
-            snprintf(msg, sizeof(msg), "%d saves apagados!", delCount);
+            snprintf(msg, sizeof(msg), ui->delMultiFmt, delCount);
             setToast(msg, false);
         } else {
-            setToast("Save apagado!", false);
+            setToast(ui->delOne, false);
         }
     } else {
-        setToast(delCount > 1 ? "Erro ao apagar saves" : "Erro ao apagar save", true);
+        setToast(delCount > 1 ? ui->errDelMulti : ui->errDelOne, true);
     }
     s_state = MCM_STATE_BROWSE;
 }
@@ -760,7 +1148,7 @@ static void executeFormatActiveSlot(void) {
     s_removeDebounce[s_activeSlot] = 0;
     scanSlot(s_activeSlot);
     clampSelection(st);
-    setToast(ok ? "Cart\xe3""o formatado!" : "Erro ao formatar", !ok);
+    setToast(ok ? mcLang()->fmtOk : mcLang()->fmtErr, !ok);
     s_state = MCM_STATE_BROWSE;
 }
 
@@ -845,10 +1233,10 @@ static void mountGameIdFromSd(uint16_t rawIdx) {
         clampSelection(&s_slots[1]);
 
         char msg[64];
-        snprintf(msg, sizeof(msg), "ID montado: %s", s_activeGameId);
+        snprintf(msg, sizeof(msg), mcLang()->idMountedFmt, s_activeGameId);
         setToast(msg, false);
     } else {
-        setToast("Game ID indispon\xed""vel", true);
+        setToast(mcLang()->idUnavail, true);
     }
     s_state = MCM_STATE_BROWSE;
 }
@@ -868,7 +1256,7 @@ static void restoreDefaultGameId(uint8_t slotMask) {
         clampSelection(&s_slots[0]);
         clampSelection(&s_slots[1]);
     }
-    setToast("ID padr\xe3""o restaurado", false);
+    setToast(mcLang()->idDefaultRestored, false);
     s_state = MCM_STATE_BROWSE;
 }
 
@@ -945,6 +1333,10 @@ void pmMcManEnter(uint16_t fileCount) {
 }
 
 void pmMcManLeave(void) {
+    if (s_state == MCM_STATE_SD_BACKUP) {
+        pmMcBackupLeave();
+        s_state = MCM_STATE_BROWSE;
+    }
     freeCopyBuf();
     if (s_customGameId) {
         sendGameID(MCMAN_DEFAULT_ID, 0x03u);
@@ -959,7 +1351,8 @@ bool pmMcManDirChanged(void) {
 }
 
 bool pmMcManIsBusy(void) {
-    return (s_state == MCM_STATE_COPYING);
+    return (s_state == MCM_STATE_COPYING ||
+            (s_state == MCM_STATE_SD_BACKUP && pmMcBackupIsBusy()));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -977,6 +1370,14 @@ static bool mcIsSlim(void) {
 static void mcDrawSolid(DMAChain *chain, int x, int y, int w, int h, Pu20Rgb c) {
     RgbColor rc = { c.r, c.g, c.b };
     pmDrawSolidRect(chain, x, y, w, h, rc);
+}
+
+static void mcDrawSemiRect(DMAChain *chain, int x, int y, int w, int h, Pu20Rgb c) {
+    uint32_t *ptr = allocatePacket(chain, 4);
+    ptr[0] = gp0_texpage(gp0_page(0, 0, GP0_BLEND_SEMITRANS, GP0_COLOR_4BPP), false, false);
+    ptr[1] = gp0_rgb(c.r, c.g, c.b) | gp0_rectangle(false, false, true);
+    ptr[2] = gp0_xy(x, y);
+    ptr[3] = gp0_xy(w, h);
 }
 
 static void mcDrawScrollArrow(DMAChain *chain, int cx, int y, bool up) {
@@ -997,17 +1398,13 @@ static void mcDrawText(DMAChain *chain, const TextureInfo *font,
     if (mcIsSlim() && !forceLight) {
         pu20DrawText(chain, font, x, y, str, maxX, (Pu20Rgb){ 32, 34, 32 });
     } else {
-        pu20DrawTextShadow(chain, font, x, y, str, maxX, (Pu20Rgb){ 255, 255, 255 });
+        pu20DrawText(chain, font, x, y, str, maxX, (Pu20Rgb){ 255, 255, 255 });
     }
 }
 
 static void mcDrawTextCol(DMAChain *chain, const TextureInfo *font,
                           int x, int y, const char *str, int maxX, Pu20Rgb col) {
-    if (mcIsSlim()) {
-        pu20DrawText(chain, font, x, y, str, maxX, col);
-    } else {
-        pu20DrawTextShadow(chain, font, x, y, str, maxX, col);
-    }
+    pu20DrawText(chain, font, x, y, str, maxX, col);
 }
 
 static void mcDrawBevelPanel(DMAChain *chain, int x, int y, int w, int h,
@@ -1023,24 +1420,23 @@ static void mcDrawBevelPanel(DMAChain *chain, int x, int y, int w, int h,
         mcDrawSolid(chain, x, y + h - 2, w, 2, lo);
         mcDrawSolid(chain, x + w - 2, y, 2, h, lo);
     } else if (opaque) {
-        Pu20Rgb top = active ? (Pu20Rgb){ 30, 38, 96 } : (Pu20Rgb){ 18, 22, 68 };
-        Pu20Rgb bot = active ? (Pu20Rgb){ 14, 18, 52 } : (Pu20Rgb){ 10, 12, 40 };
-        Pu20Rgb hi  = active ? (Pu20Rgb){ 136, 148, 238 } : (Pu20Rgb){ 92, 102, 188 };
-        Pu20Rgb lo  = (Pu20Rgb){ 6, 6, 22 };
-        pu20DrawGradientQuad(chain, x, y, x + w, y + h, top, top, bot, bot, false);
+        Pu20Rgb fill = active ? (Pu20Rgb){ 22, 28, 74 } : (Pu20Rgb){ 14, 17, 54 };
+        Pu20Rgb hi   = active ? (Pu20Rgb){ 136, 148, 238 } : (Pu20Rgb){ 92, 102, 188 };
+        Pu20Rgb lo   = (Pu20Rgb){ 6, 6, 22 };
+        mcDrawSolid(chain, x, y, w, h, fill);
         mcDrawSolid(chain, x, y, w, 2, hi);
         mcDrawSolid(chain, x, y, 1, h, hi);
         mcDrawSolid(chain, x, y + h - 2, w, 2, lo);
         mcDrawSolid(chain, x + w - 1, y, 1, h, lo);
     } else {
-        pu20DrawGlossPanel(chain, x, y, w, h, active);
-        if (active) {
-            Pu20Rgb accent = { 130, 148, 255 };
-            mcDrawSolid(chain, x, y, w, 2, accent);
-            mcDrawSolid(chain, x, y + h - 2, w, 2, accent);
-            mcDrawSolid(chain, x, y, 1, h, accent);
-            mcDrawSolid(chain, x + w - 1, y, 1, h, accent);
-        }
+        Pu20Rgb glass = active ? (Pu20Rgb){ 0x42, 0x42, 0x90 } : (Pu20Rgb){ 0x2B, 0x2B, 0x6A };
+        Pu20Rgb hi    = active ? (Pu20Rgb){ 130, 148, 255 } : (Pu20Rgb){ 0x6A, 0x6A, 0xC8 };
+        Pu20Rgb lo    = active ? (Pu20Rgb){ 130, 148, 255 } : (Pu20Rgb){ 0x30, 0x30, 0x60 };
+        mcDrawSemiRect(chain, x, y, w, h, glass);
+        mcDrawSolid(chain, x, y, w, active ? 2 : 1, hi);
+        mcDrawSolid(chain, x, y, 1, h, hi);
+        mcDrawSolid(chain, x, y + h - (active ? 2 : 1), w, active ? 2 : 1, lo);
+        mcDrawSolid(chain, x + w - 1, y, 1, h, lo);
     }
 }
 
@@ -1090,8 +1486,8 @@ static void mcDrawBackground(DMAChain *chain) {
             pu20DrawShellBackground(chain, 320, 240, s_animTick);
             break;
     }
-    if (g_cfg.snow && !mcIsSlim()) {
-        pmDrawMenuSnow(chain, s_animTick);
+    if (g_cfg.snow == PM_SEASON_NEWYEAR || (g_cfg.snow == PM_SEASON_CHRISTMAS && !mcIsSlim())) {
+        pmDrawSeasonalBg(chain, s_animTick);
     }
 }
 
@@ -1108,15 +1504,16 @@ static void drawSlotPanel(DMAChain *chain, const TextureInfo *font, int slot, in
     int selCount = countSelectedSaves(st);
     char hdrL[16];
     char hdrR[20];
+    const McManStrings *ui = mcLang();
     snprintf(hdrL, sizeof(hdrL), "Slot %d", slot + 1);
     if (!st->present) {
-        strcpy(hdrR, "Ausente");
+        strcpy(hdrR, ui->hdrMissing);
     } else if (!st->summary.formatted) {
-        strcpy(hdrR, "N/Fmt");
+        strcpy(hdrR, ui->hdrUnfmt);
     } else if (selCount > 0) {
-        snprintf(hdrR, sizeof(hdrR), "%d sel.", selCount);
+        snprintf(hdrR, sizeof(hdrR), ui->hdrSelFmt, selCount);
     } else {
-        snprintf(hdrR, sizeof(hdrR), "%d/15 liv.", st->summary.freeBlocks);
+        snprintf(hdrR, sizeof(hdrR), ui->hdrFreeFmt, st->summary.freeBlocks);
     }
     mcDrawText(chain, font, x + 7, y + 4, hdrL, x + 70, false);
     int rw = pmMeasureString(hdrR);
@@ -1151,29 +1548,28 @@ static void drawSlotPanel(DMAChain *chain, const TextureInfo *font, int slot, in
             fill = mcIsSlim() ? (Pu20Rgb){ 158, 160, 154 } : (Pu20Rgb){ 28, 34, 80 };
         }
         mcDrawSolid(chain, bx, by0, 7, 5, fill);
-        mcDrawSolid(chain, bx, by0 + 4, 7, 1,
-                    mcIsSlim() ? (Pu20Rgb){ 92, 94, 90 } : (Pu20Rgb){ 10, 12, 28 });
     }
 
     mcDrawSolid(chain, x + 5, y + 28, w - 10, 1,
                 mcIsSlim() ? (Pu20Rgb){ 100, 102, 98 } : (Pu20Rgb){ 96, 112, 210 });
 
     if (!st->present) {
-        const char *m = "Sem cart\xe3""o";
+        const char *m = ui->emptyNoCard;
         mcDrawText(chain, font, x + (w - pmMeasureString(m)) / 2, y + 76, m, x + w - 6, false);
         return;
     }
     if (!st->summary.formatted) {
-        const char *m = "N\xe3""o formatado";
+        const char *m = ui->emptyUnfmt;
         mcDrawText(chain, font, x + (w - pmMeasureString(m)) / 2, y + 76, m, x + w - 6, false);
         return;
     }
     if (st->summary.saveCount == 0) {
-        const char *m = "Cart\xe3""o vazio";
+        const char *m = ui->emptyNoSaves;
         mcDrawText(chain, font, x + (w - pmMeasureString(m)) / 2, y + 76, m, x + w - 6, false);
         return;
     }
 
+    int arrowY = -1;
     for (int row = 0; row < MCMAN_VISIBLE_ROWS; row++) {
         int idx = st->scroll + row;
         if (idx >= st->summary.saveCount) break;
@@ -1219,8 +1615,11 @@ static void drawSlotPanel(DMAChain *chain, const TextureInfo *font, int slot, in
         mcDrawText(chain, font, x + 27, ry + 2, sv->title, x + w - 10 - bw, isSel);
 
         if (isSel) {
-            pu20DrawArrow(chain, x + w - 18, ry + 11, s_animTick);
+            arrowY = ry + 11;
         }
+    }
+    if (arrowY >= 0 && s_state == MCM_STATE_BROWSE) {
+        pu20DrawArrow(chain, x + w - 18, arrowY, s_animTick);
     }
 
     /* Symmetrical 5px scroll indicators */
@@ -1253,26 +1652,23 @@ static void drawDetailsBox(DMAChain *chain, const TextureInfo *font) {
         return;
     }
 
+    const McManStrings *ui = mcLang();
     const McSlotState *st = &s_slots[s_activeSlot];
     if (!st->present) {
-        mcDrawText(chain, font, x + 8, y + 11,
-                   "Insira um Memory Card no slot selecionado.", x + w - 6, false);
+        mcDrawText(chain, font, x + 8, y + 11, ui->detInsertCard, x + w - 6, false);
     } else if (!st->summary.formatted) {
-        mcDrawText(chain, font, x + 8, y + 11,
-                   "Cart\xe3""o n\xe3""o formatado. Pressione \x91 para formatar.", x + w - 6, false);
+        char msg[64];
+        snprintf(msg, sizeof(msg), ui->detUnfmtFmt, (char)g_cfg.openGlyph);
+        mcDrawText(chain, font, x + 8, y + 11, msg, x + w - 6, false);
     } else if (st->summary.saveCount == 0) {
-        mcDrawText(chain, font, x + 8, y + 11,
-                   "Nenhum save neste cart\xe3""o (15 blocos livres).", x + w - 6, false);
+        mcDrawText(chain, font, x + 8, y + 11, ui->detEmptyCard, x + w - 6, false);
     } else if (countSelectedSaves(st) > 0) {
         int selCount = countSelectedSaves(st);
         int selBlocks = countSelectedBlocks(st);
         char line1[56];
         char line2[64];
-        snprintf(line1, sizeof(line1), "%d save%s selecionado%s (%d bloco%s)",
-                 selCount, (selCount == 1) ? "" : "s",
-                 (selCount == 1) ? "" : "s",
-                 selBlocks, (selBlocks == 1) ? "" : "s");
-        snprintf(line2, sizeof(line2), "%c A\xe7""\xf5""es  |  \x90 %s  |  \x8d/\x8e todos",
+        snprintf(line1, sizeof(line1), ui->detSelFmt, selCount, selBlocks);
+        snprintf(line2, sizeof(line2), ui->detSelHintFmt,
                  (char)g_cfg.openGlyph, g_lang->mcMark);
         mcDrawText(chain, font, x + 8, y + 4, line1, x + w - 8, false);
         Pu20Rgb dim = mcIsSlim() ? (Pu20Rgb){ 36, 38, 36 } : (Pu20Rgb){ 184, 196, 255 };
@@ -1281,9 +1677,9 @@ static void drawDetailsBox(DMAChain *chain, const TextureInfo *font) {
         const McSaveEntry *sv = &st->summary.saves[st->selected];
         mcDrawText(chain, font, x + 8, y + 4, sv->title, x + w - 8, false);
         char info[48];
-        snprintf(info, sizeof(info), "%u bloco%s  |  \xcd""cone %uf",
+        snprintf(info, sizeof(info), ui->detBlkInfoFmt,
                  (unsigned)sv->blockCount,
-                 (sv->blockCount == 1) ? "" : "s",
+                 (sv->blockCount == 1) ? ui->blkSg : ui->blkPl,
                  (unsigned)sv->iconFrames);
         int iw = pmMeasureString(info);
         Pu20Rgb dim = mcIsSlim() ? (Pu20Rgb){ 36, 38, 36 } : (Pu20Rgb){ 184, 196, 255 };
@@ -1293,7 +1689,8 @@ static void drawDetailsBox(DMAChain *chain, const TextureInfo *font) {
 }
 
 static void drawActionsModal(DMAChain *chain, const TextureInfo *font) {
-    const int w = 204;
+    const McManStrings *ui = mcLang();
+    const int w = 224;
     const int h = 36 + s_actionCount * 18 + 22;
     const int x = (320 - w) / 2;
     const int y = (240 - h) / 2;
@@ -1304,9 +1701,9 @@ static void drawActionsModal(DMAChain *chain, const TextureInfo *font) {
     mcDrawTitleBox(chain, x + 4, y + 4, w - 8, 19);
     char title[28];
     if (selCount > 0) {
-        snprintf(title, sizeof(title), "A\xe7""\xf5""es - %d sel.", selCount);
+        snprintf(title, sizeof(title), ui->actTitleSelFmt, selCount);
     } else {
-        snprintf(title, sizeof(title), "A\xe7""\xf5""es - Slot %d", s_activeSlot + 1);
+        snprintf(title, sizeof(title), ui->actTitleSlotFmt, s_activeSlot + 1);
     }
     mcDrawText(chain, font, x + (w - pmMeasureString(title)) / 2, y + 7, title, x + w - 8, false);
 
@@ -1317,81 +1714,130 @@ static void drawActionsModal(DMAChain *chain, const TextureInfo *font) {
         char lblBuf[36];
         const char *lbl = lblBuf;
         if (s_actionIds[i] == ACT_COPY) {
-            if (selCount > 0) snprintf(lblBuf, sizeof(lblBuf), "Copiar %d p/ Slot %d", selCount, dstSlotNum);
-            else snprintf(lblBuf, sizeof(lblBuf), "Copiar para Slot %d", dstSlotNum);
+            if (selCount > 0) snprintf(lblBuf, sizeof(lblBuf), ui->actCopyNFmt, selCount, dstSlotNum);
+            else snprintf(lblBuf, sizeof(lblBuf), ui->actCopyFmt, dstSlotNum);
         } else if (s_actionIds[i] == ACT_MOVE) {
-            if (selCount > 0) snprintf(lblBuf, sizeof(lblBuf), "Mover %d p/ Slot %d", selCount, dstSlotNum);
-            else snprintf(lblBuf, sizeof(lblBuf), "Mover para Slot %d", dstSlotNum);
+            if (selCount > 0) snprintf(lblBuf, sizeof(lblBuf), ui->actMoveNFmt, selCount, dstSlotNum);
+            else snprintf(lblBuf, sizeof(lblBuf), ui->actMoveFmt, dstSlotNum);
         } else if (s_actionIds[i] == ACT_DELETE) {
-            if (selCount > 1) snprintf(lblBuf, sizeof(lblBuf), "Apagar %d saves", selCount);
-            else if (selCount == 1) strcpy(lblBuf, "Apagar 1 save");
-            else strcpy(lblBuf, "Apagar Save");
+            if (selCount > 1) snprintf(lblBuf, sizeof(lblBuf), ui->actDelNFmt, selCount);
+            else if (selCount == 1) strcpy(lblBuf, ui->actDel1);
+            else strcpy(lblBuf, ui->actDel);
         } else if (s_actionIds[i] == ACT_CLEAR_SEL) {
-            lbl = "Limpar sele\xe7""\xe3""o";
+            lbl = ui->actClearSel;
         } else if (s_actionIds[i] == ACT_FORMAT) {
-            lbl = "Formatar Cart\xe3""o";
+            lbl = ui->actFormat;
+        } else if (s_actionIds[i] == ACT_SD_BACKUP) {
+            lbl = ui->actSdBackup;
+        } else if (s_actionIds[i] == ACT_SD_RESTORE) {
+            lbl = ui->actSdRestore;
         } else {
             lbl = "";
         }
         mcDrawText(chain, font, x + 14, ry + 1, lbl, x + w - 22, sel);
-        if (sel) {
-            pu20DrawArrow(chain, x + w - 18, ry + 9, s_animTick);
-        }
+    }
+    if (s_actionCount > 0) {
+        int selRy = y + 29 + s_actionSel * 18;
+        pu20DrawArrow(chain, x + w - 18, selRy + 9, s_animTick);
     }
 
     mcDrawSolid(chain, x + 6, y + h - 20, w - 12, 1,
                 mcIsSlim() ? (Pu20Rgb){ 100, 102, 98 } : (Pu20Rgb){ 96, 112, 210 });
     {
         char ftr[48];
-        snprintf(ftr, sizeof(ftr), "%c OK    %c Cancelar",
-                 (char)g_cfg.openGlyph, (char)g_cfg.backGlyph);
+        snprintf(ftr, sizeof(ftr), "%c OK    %c %s",
+                 (char)g_cfg.openGlyph, (char)g_cfg.backGlyph, ui->cancel);
         pmPrintString(chain, font, x + 14, y + h - 16, ftr, x + w - 6);
     }
 }
 
-static void drawConfirmModal(DMAChain *chain, const TextureInfo *font, bool isFormat) {
-    const int w = 224, h = 80;
+static void drawConfirmModal(DMAChain *chain, const TextureInfo *font, McManState state) {
+    const McManStrings *ui = mcLang();
+    const int w = 244, h = 104;
     const int x = (320 - w) / 2;
     const int y = (240 - h) / 2;
 
     mcDrawBevelPanel(chain, x, y, w, h, true, true);
     mcDrawTitleBox(chain, x + 4, y + 4, w - 8, 19);
     char titleBuf[36];
+    char line1Buf[48];
     const char *title;
-    if (isFormat) {
-        title = "Formatar Cart\xe3""o?";
+    const char *line1;
+    const char *line2;
+
+    if (state == MCM_STATE_CONFIRM_FMT) {
+        title = ui->cfmFmtTitle;
+        snprintf(line1Buf, sizeof(line1Buf), ui->cfmFmtLine1Fmt, s_activeSlot + 1);
+        line1 = line1Buf;
+        line2 = ui->cfmFmtLine2;
+    } else if (state == MCM_STATE_CONFIRM_OVERWRITE) {
+        title = ui->cfmOvwTitle;
+        line1 = (s_conflictCount > 1) ? ui->cfmOvwMulti : ui->cfmOvwOne;
+        line2 = ui->cfmOvwLine2;
     } else {
-        int selCount = countSelectedSaves(&s_slots[s_activeSlot]);
+        const McSlotState *st = &s_slots[s_activeSlot];
+        int selCount = countSelectedSaves(st);
         if (selCount > 1) {
-            snprintf(titleBuf, sizeof(titleBuf), "Apagar %d saves?", selCount);
+            snprintf(titleBuf, sizeof(titleBuf), ui->cfmDelMultiFmt, selCount);
             title = titleBuf;
+            snprintf(line1Buf, sizeof(line1Buf), ui->cfmDelBlocksFmt, countSelectedBlocks(st));
+            line1 = line1Buf;
         } else {
-            title = "Apagar este save?";
+            title = ui->cfmDelOneTitle;
+            int idx = st->selected;
+            if (selCount == 1) {
+                for (int i = 0; i < st->summary.saveCount && i < 15; i++) {
+                    if (st->selectedMask & (uint16_t)(1u << i)) { idx = i; break; }
+                }
+            }
+            if (st->summary.saveCount > 0 && idx >= 0 && idx < st->summary.saveCount) {
+                snprintf(line1Buf, sizeof(line1Buf), "%.32s", st->summary.saves[idx].title);
+                line1 = line1Buf;
+            } else {
+                line1 = ui->cfmDelFallback;
+            }
         }
+        line2 = ui->cfmAreYouSure;
     }
     mcDrawText(chain, font, x + (w - pmMeasureString(title)) / 2, y + 7, title, x + w - 8, false);
+    if (line1 && line1[0]) {
+        int lw = pmMeasureString(line1);
+        int lx = x + (w - lw) / 2;
+        if (lx < x + 8) lx = x + 8;
+        mcDrawText(chain, font, lx, y + 27, line1, x + w - 8, false);
+    }
+    if (line2 && line2[0]) {
+        int lw = pmMeasureString(line2);
+        int lx = x + (w - lw) / 2;
+        if (lx < x + 8) lx = x + 8;
+        mcDrawText(chain, font, lx, y + 40, line2, x + w - 8, false);
+    }
 
-    const char *opts[2] = { "N\xe3""o", "Sim" };
+    const char *opts[2] = { ui->no, ui->yes };
     for (int i = 0; i < 2; i++) {
-        int bx = x + 30 + i * 92;
-        int by = y + 32;
+        int bx = x + 40 + i * 92;
+        int by = y + 57;
         bool sel = (s_confirmSel == i);
         mcDrawItemBar(chain, bx, by, 72, 18, sel);
         mcDrawText(chain, font, bx + (72 - pmMeasureString(opts[i])) / 2, by + 3, opts[i], bx + 70, sel);
-        if (sel) {
-            pu20DrawArrow(chain, bx + 72 - 12, by + 11, s_animTick);
-        }
+    }
+    {
+        int bx = x + 40 + s_confirmSel * 92;
+        int by = y + 57;
+        pu20DrawArrow(chain, bx + 72 - 12, by + 11, s_animTick);
     }
 
     {
         char ftr[64];
-        snprintf(ftr, sizeof(ftr), "Padr\xe3""o: N\xe3""o   %c Confirmar  %c Voltar",
+        snprintf(ftr, sizeof(ftr), g_lang->modalConfirmFmt,
                  (char)g_cfg.openGlyph, (char)g_cfg.backGlyph);
-        pmPrintString(chain, font, x + 14, y + 58, ftr, x + w - 8);
+        int fw = pmMeasureString(ftr);
+        mcDrawText(chain, font, x + (w - fw) / 2, y + 83, ftr, x + w - 6, false);
     }
 }
 
 static void drawCopyingModal(DMAChain *chain, const TextureInfo *font) {
+    const McManStrings *ui = mcLang();
     const int w = 208, h = 62;
     const int x = (320 - w) / 2;
     const int y = (240 - h) / 2;
@@ -1402,12 +1848,12 @@ static void drawCopyingModal(DMAChain *chain, const TextureInfo *font) {
     int curBlk = (s_copyStep < s_copyTotal) ? (s_copyStep + 1) : s_copyTotal;
     if (s_batchCount > 1) {
         int curItem = (s_batchPos < s_batchCount) ? (s_batchPos + 1) : s_batchCount;
-        const char *verb = s_copyVerifying ? "Verif." : (s_batchIsMove ? "Movendo" : "Copiando");
+        const char *verb = s_copyVerifying ? ui->verifShort : (s_batchIsMove ? ui->moving : ui->copying);
         snprintf(msg, sizeof(msg), "%s %d/%d (B%d/%d)",
                  verb, curItem, s_batchCount, curBlk, s_copyTotal);
     } else {
-        const char *verb = s_copyVerifying ? "Verificando" : (s_batchIsMove ? "Movendo" : "Copiando");
-        snprintf(msg, sizeof(msg), "%s bloco %d/%d...", verb, curBlk, s_copyTotal);
+        const char *verb = s_copyVerifying ? ui->verifLong : (s_batchIsMove ? ui->moving : ui->copying);
+        snprintf(msg, sizeof(msg), ui->copyBlkFmt, verb, curBlk, s_copyTotal);
     }
     mcDrawText(chain, font, x + (w - pmMeasureString(msg)) / 2, y + 6, msg, x + w - 8, false);
 
@@ -1431,22 +1877,24 @@ static void drawCopyingModal(DMAChain *chain, const TextureInfo *font) {
 }
 
 static void drawSdPickerModal(DMAChain *chain, const TextureInfo *font) {
+    const McManStrings *ui = mcLang();
     const int x = 18, y = 24, w = 284, h = 192;
     mcDrawBevelPanel(chain, x, y, w, h, true, true);
     mcDrawTitleBox(chain, x + 4, y + 4, w - 8, 19);
-    mcDrawText(chain, font, x + 10, y + 7, "Selecionar Jogo do SD", x + 190, false);
+    mcDrawText(chain, font, x + 10, y + 7, ui->sdTitle, x + 190, false);
 
-    const char *tgt = (s_targetSlotMask == 0x03u) ? "Alvo: Ambos" :
-                      (s_targetSlotMask == 0x01u) ? "Alvo: Slot 1" : "Alvo: Slot 2";
+    const char *tgt = (s_targetSlotMask == 0x03u) ? ui->tgtBoth :
+                      (s_targetSlotMask == 0x01u) ? ui->tgtSlot1 : ui->tgtSlot2;
     int tw = pmMeasureString(tgt);
     mcDrawText(chain, font, x + w - 10 - tw, y + 7, tgt, x + w - 4, false);
 
     int total = sdTotalItems();
     int prefix = sdPrefixCount();
     if (total == 0) {
-        const char *m = "Pasta vazia";
+        const char *m = g_lang->emptyFolder;
         mcDrawText(chain, font, x + (w - pmMeasureString(m)) / 2, y + 86, m, x + w - 6, false);
     } else {
+        int arrowY = -1;
         for (int row = 0; row < MCMAN_SD_VISIBLE_ROWS; row++) {
             int idx = s_sdScroll + row;
             if (idx >= total) break;
@@ -1474,8 +1922,11 @@ static void drawSdPickerModal(DMAChain *chain, const TextureInfo *font) {
                 }
             }
             if (sel) {
-                pu20DrawArrow(chain, x + w - 18, ry + 9, s_animTick);
+                arrowY = ry + 9;
             }
+        }
+        if (arrowY >= 0) {
+            pu20DrawArrow(chain, x + w - 18, arrowY, s_animTick);
         }
         if (s_sdScroll > 0) {
             mcDrawScrollArrow(chain, x + w / 2, y + 24, true);
@@ -1490,12 +1941,16 @@ static void drawSdPickerModal(DMAChain *chain, const TextureInfo *font) {
     {
         char openBuf[24];
         char backBuf[24];
-        snprintf(openBuf, sizeof(openBuf), "%c Montar", (char)g_cfg.openGlyph);
-        snprintf(backBuf, sizeof(backBuf), (s_sdDepth > 0u) ? "%c Subir" : "%c Voltar", (char)g_cfg.backGlyph);
+        snprintf(openBuf, sizeof(openBuf), ui->footMountFmt, (char)g_cfg.openGlyph);
+        if (s_sdDepth > 0u) {
+            snprintf(backBuf, sizeof(backBuf), ui->footUpFmt, (char)g_cfg.backGlyph);
+        } else {
+            snprintf(backBuf, sizeof(backBuf), "%c %s", (char)g_cfg.backGlyph, g_lang->back);
+        }
         const char *items[4] = {
             openBuf,
-            "\x88 \x89 Alvo",
-            "\x8d \x8e P\xe1""g",
+            ui->footTarget,
+            ui->footPage,
             backBuf
         };
         int widths[4];
@@ -1526,10 +1981,29 @@ bool pmMcManDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     if (s_toastFrames > 0) s_toastFrames--;
     pmStepCursorAnimation();
 
-    if (s_state == MCM_STATE_BROWSE ||
-        s_state == MCM_STATE_ACTIONS ||
-        s_state == MCM_STATE_CONFIRM_DEL ||
-        s_state == MCM_STATE_CONFIRM_FMT) {
+    if (s_state == MCM_STATE_SD_BACKUP) {
+        mcDrawBackground(chain);
+        bool stillOpen = pmMcBackupDrawAndUpdate(chain, font, buttons, prevButtons,
+                                                 sfxClick, sfxSlide);
+        if (g_cfg.snow == PM_SEASON_CHRISTMAS && mcIsSlim()) {
+            pmDrawSeasonalBg(chain, s_animTick);
+        }
+        if (!stillOpen) {
+            bool restored = pmMcBackupDidRestore();
+            pmMcBackupLeave();
+            if (restored) {
+                s_removeDebounce[0] = 0;
+                s_removeDebounce[1] = 0;
+                reloadBothSlots();
+            }
+            s_state = MCM_STATE_BROWSE;
+        }
+        return true;
+    }
+
+    if (s_state == MCM_STATE_BROWSE || s_state == MCM_STATE_ACTIONS ||
+        s_state == MCM_STATE_CONFIRM_DEL || s_state == MCM_STATE_CONFIRM_FMT ||
+        s_state == MCM_STATE_CONFIRM_OVERWRITE) {
         pollHotPlug();
     }
 
@@ -1611,9 +2085,9 @@ bool pmMcManDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
             int act = s_actionIds[s_actionSel];
             if (sfxClick) sfxClick();
             if (act == ACT_COPY) {
-                startTransferSelected(false);
+                startTransferSelected(false, false);
             } else if (act == ACT_MOVE) {
-                startTransferSelected(true);
+                startTransferSelected(true, false);
             } else if (act == ACT_DELETE) {
                 s_confirmSel = 0;
                 s_state = MCM_STATE_CONFIRM_DEL;
@@ -1623,9 +2097,16 @@ bool pmMcManDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
             } else if (act == ACT_CLEAR_SEL) {
                 s_slots[s_activeSlot].selectedMask = 0;
                 s_state = MCM_STATE_BROWSE;
+            } else if (act == ACT_SD_BACKUP) {
+                pmMcBackupEnter(s_activeSlot, 0);
+                s_state = MCM_STATE_SD_BACKUP;
+            } else if (act == ACT_SD_RESTORE) {
+                pmMcBackupEnter(s_activeSlot, 1);
+                s_state = MCM_STATE_SD_BACKUP;
             }
         }
-    } else if (s_state == MCM_STATE_CONFIRM_DEL || s_state == MCM_STATE_CONFIRM_FMT) {
+    } else if (s_state == MCM_STATE_CONFIRM_DEL || s_state == MCM_STATE_CONFIRM_FMT ||
+               s_state == MCM_STATE_CONFIRM_OVERWRITE) {
         if (pressed & g_cfg.backMask) {
             s_state = MCM_STATE_BROWSE;
             if (sfxSlide) sfxSlide();
@@ -1636,7 +2117,8 @@ bool pmMcManDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
             if (sfxClick) sfxClick();
             if (s_confirmSel == 1) {
                 if (s_state == MCM_STATE_CONFIRM_DEL) executeDeleteSelected();
-                else executeFormatActiveSlot();
+                else if (s_state == MCM_STATE_CONFIRM_FMT) executeFormatActiveSlot();
+                else startTransferSelected(s_pendingMove, true);
             } else {
                 s_state = MCM_STATE_BROWSE;
             }
@@ -1738,29 +2220,32 @@ bool pmMcManDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     if (ix < 166) ix = 166;
     mcDrawText(chain, font, ix, 7, idLabel, 308, false);
 
-    /* Two side-by-side slot columns */
-    drawSlotPanel(chain, font, 0, 8);
-    drawSlotPanel(chain, font, 1, 162);
+    if (s_state != MCM_STATE_SD_PICKER) {
+        /* Two side-by-side slot columns */
+        drawSlotPanel(chain, font, 0, 8);
+        drawSlotPanel(chain, font, 1, 162);
 
-    /* Details / Toast box */
-    drawDetailsBox(chain, font);
+        /* Details / Toast box */
+        drawDetailsBox(chain, font);
+    }
 
-    if (g_cfg.snow && mcIsSlim()) {
-        pmDrawMenuSnow(chain, s_animTick);
+    if (g_cfg.snow == PM_SEASON_CHRISTMAS && mcIsSlim()) {
+        pmDrawSeasonalBg(chain, s_animTick);
     }
 
     /* Footer bar matching PicoMenu's exact spacing & button glyph logic */
     {
+        const McManStrings *ui = mcLang();
         char actBuf[24];
         char markBuf[24];
         char backBuf[24];
-        snprintf(actBuf, sizeof(actBuf), "%c A\xe7""\xf5""es", (char)g_cfg.openGlyph);
+        snprintf(actBuf, sizeof(actBuf), ui->footActionsFmt, (char)g_cfg.openGlyph);
         snprintf(markBuf, sizeof(markBuf), "\x90 %s", g_lang->mcMark);
-        snprintf(backBuf, sizeof(backBuf), "%c Sair", (char)g_cfg.backGlyph);
+        snprintf(backBuf, sizeof(backBuf), ui->footExitFmt, (char)g_cfg.backGlyph);
         const char *items[5] = {
             "\x88 \x89 Slot",
             actBuf,
-            "\x95 Montar Jogo",
+            ui->footMountGame,
             markBuf,
             backBuf
         };
@@ -1782,10 +2267,10 @@ bool pmMcManDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     /* Active sub-modal overlay */
     if (s_state == MCM_STATE_ACTIONS) {
         drawActionsModal(chain, font);
-    } else if (s_state == MCM_STATE_CONFIRM_DEL) {
-        drawConfirmModal(chain, font, false);
-    } else if (s_state == MCM_STATE_CONFIRM_FMT) {
-        drawConfirmModal(chain, font, true);
+    } else if (s_state == MCM_STATE_CONFIRM_DEL ||
+               s_state == MCM_STATE_CONFIRM_FMT ||
+               s_state == MCM_STATE_CONFIRM_OVERWRITE) {
+        drawConfirmModal(chain, font, s_state);
     } else if (s_state == MCM_STATE_COPYING) {
         drawCopyingModal(chain, font);
     } else if (s_state == MCM_STATE_SD_PICKER) {

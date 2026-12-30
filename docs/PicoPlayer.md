@@ -53,7 +53,7 @@ Ao pressionar **`□` (Quadrado)** na tela raiz do **PicoMenu**, o RP2040 lê a 
 
 ## Modo Vídeos (FMV / MDEC em Hardware)
 
-O **PicoPlayer 2.4** decodifica e reproduz vídeos diretamente no hardware **MDEC**, **GPU** e **SPU** do PlayStation 1, sem necessidade de conversão prévia no computador. Na `2.4`, a condição de corrida ao pausar/trocar streams foi eliminada em conjunto com as correções de SD/SPI do **Firmware 2.8**.
+O **PicoPlayer 2.4** decodifica e reproduz vídeos diretamente no hardware **MDEC**, **GPU** e **SPU** do PlayStation 1, sem necessidade de conversão prévia no computador. Na `2.4`, a condição de corrida ao pausar/trocar streams foi eliminada em conjunto com as correções de SD/SPI do **Firmware 2.8+** (e permanece inalterado e 100% compatível com o **Firmware 2.9** e **PicoMenu 2.8**).
 
 ### Como acessar
 - **Pelo PicoMenu:** selecione qualquer imagem `.cue` e escolha **Abrir no PicoPlayer** no menu de opções (a imagem é montada sem reiniciar o console e o PicoPlayer já abre na lista de vídeos).

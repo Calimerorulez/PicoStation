@@ -52,11 +52,78 @@ static const uint32_t kRetryMs[4] = { 50, 80, 100, 120 };
 // PS1 consumes the current sector over DMA (no SD read in the delivery path
 // for the common sequential case). Fallback: resync load in assetEnsure().
 enum class AssetKind : uint8_t { NONE = 0, COVER, CHEAT, BG, CFG };
+
+struct SdioWorkArea
+{
+    FIL     fp;
+    DIR     dir;
+    FILINFO fi;
+    char    tmpPath[104];
+    char    dstPath[100];
+    char    bakPath[104];
+    char    nameBuf[64];
+};
+
+union alignas(alignof(SdioWorkArea)) SharedAssetSdioArena
+{
+    struct
+    {
+        uint8_t slot[2][2316];
+    } asset;
+    struct
+    {
+        SdioWorkArea work;
+        uint8_t _pad[2316u - sizeof(SdioWorkArea)];
+        volatile uint8_t buf[2048];
+    } sdio;
+};
+static_assert(sizeof(SdioWorkArea) <= 2316u, "SdioWorkArea exceeds asset slot 0");
+static_assert(alignof(SharedAssetSdioArena) >= 4u, "Arena must be at least 4-byte aligned");
+static_assert(alignof(SharedAssetSdioArena) >= alignof(SdioWorkArea), "Arena alignment for SdioWorkArea");
+static_assert(offsetof(SharedAssetSdioArena, sdio.work) == 0u, "sdio.work must be at offset 0");
+static_assert(offsetof(SharedAssetSdioArena, sdio.buf) == 2316u, "sdio.buf must alias asset slot 1");
+static_assert((offsetof(SharedAssetSdioArena, sdio.buf) % 4u) == 0u, "sdio.buf must be 4-byte aligned");
+static_assert(sizeof(SharedAssetSdioArena) == sizeof(uint8_t[2][2316]), "Arena must not exceed s_assetSlot");
+
+static SharedAssetSdioArena s_sharedArena;
+volatile uint8_t (&g_sdioBuf)[2048] = s_sharedArena.sdio.buf;
+
 static AssetKind s_assetKind = AssetKind::NONE;
-static uint8_t   s_assetSlot[2][2316];
 static uint32_t  s_assetBytes[2] = {0, 0};
 static bool      s_assetValid[2] = {false, false};
 static uint32_t  s_assetCur = 0;
+static bool      s_sdioWriteOpen = false;
+static bool      s_sdioReadOpen = false;
+
+static void invalidateAssetCache()
+{
+    s_assetKind = AssetKind::NONE;
+    s_assetValid[0] = false;
+    s_assetValid[1] = false;
+    s_assetBytes[0] = 0;
+    s_assetBytes[1] = 0;
+    s_assetCur = 0;
+}
+
+static bool isSdioArenaLocked()
+{
+    const uint32_t irq = picostation::lockFileCmd();
+    const bool locked = (picostation::g_sdioBusy || picostation::g_sdioAcceptData || s_sdioWriteOpen || s_sdioReadOpen);
+    picostation::unlockFileCmd(irq);
+    return locked;
+}
+
+static bool consumeAssetCacheDirty()
+{
+    const uint32_t irq = picostation::lockFileCmd();
+    const bool dirty = picostation::g_assetCacheDirty;
+    if (dirty)
+    {
+        picostation::g_assetCacheDirty = false;
+    }
+    picostation::unlockFileCmd(irq);
+    return dirty;
+}
 static char     s_lastGameCache[160];
 static bool     s_adcTempInit = false;
 static bool     s_sdUsageCached = false;
@@ -75,7 +142,8 @@ static bool matchesListingFilter(const FILINFO &entry)
         // Hide internal system/player folders from the root PicoMenu listing
         if (currentDirectory[0] == '\0' &&
             (strcasecmp(entry.fname, "UPDATE") == 0 ||
-             strcasecmp(entry.fname, "PICOPLAYER") == 0))
+             strcasecmp(entry.fname, "PICOPLAYER") == 0 ||
+             strcasecmp(entry.fname, "Dumps") == 0))
         {
             return false;
         }
@@ -98,7 +166,7 @@ void DirectoryListing::init()
     memset(&bg_fp, 0, sizeof(FIL));
     memset(s_lastGameCache, 0, sizeof(s_lastGameCache));
     memcpy(s_lastGameCache, "DEAD", 4);
-    s_assetKind = AssetKind::NONE;
+    invalidateAssetCache();
     
     FRESULT fr = FR_NOT_READY;
     for (int attempt = 0; attempt < 5; attempt++)
@@ -133,6 +201,7 @@ void DirectoryListing::init()
 
 void DirectoryListing::unmount()
 {
+    closeSdioIfOpen();
     if (cover_fp.obj.fs != nullptr) f_close(&cover_fp);
     if (cheat_fp.obj.fs != nullptr) f_close(&cheat_fp);
     if (cfg_fp.obj.fs != nullptr) f_close(&cfg_fp);
@@ -142,12 +211,7 @@ void DirectoryListing::unmount()
     memset(&cfg_fp, 0, sizeof(FIL));
     memset(&bg_fp, 0, sizeof(FIL));
 
-    s_assetKind = AssetKind::NONE;
-    s_assetValid[0] = false;
-    s_assetValid[1] = false;
-    s_assetBytes[0] = 0;
-    s_assetBytes[1] = 0;
-    s_assetCur = 0;
+    invalidateAssetCache();
     s_dirCountValid = false;
     s_cachedDirCount = 0;
     s_sdUsageCached = false;
@@ -166,6 +230,20 @@ void DirectoryListing::unmount()
     {
         fileListing->clear();
     }
+}
+
+void DirectoryListing::closeMenuAssets()
+{
+    closeSdioIfOpen();
+    if (cover_fp.obj.fs != nullptr) f_close(&cover_fp);
+    if (cheat_fp.obj.fs != nullptr) f_close(&cheat_fp);
+    if (cfg_fp.obj.fs != nullptr) f_close(&cfg_fp);
+    if (bg_fp.obj.fs != nullptr) f_close(&bg_fp);
+    memset(&cover_fp, 0, sizeof(FIL));
+    memset(&cheat_fp, 0, sizeof(FIL));
+    memset(&cfg_fp, 0, sizeof(FIL));
+    memset(&bg_fp, 0, sizeof(FIL));
+    invalidateAssetCache();
 }
 
 bool DirectoryListing::isSdPresent()
@@ -235,19 +313,25 @@ void DirectoryListing::gotoRoot()
     s_assetKind = AssetKind::NONE;
 }
 
+static bool getDirectoryEntryImpl(const uint32_t index, char* filePath, bool* isDirOut);
+
 bool DirectoryListing::gotoDirectory(const uint32_t index)
 { 
     char newFolder[c_maxFilePathLength + 1];
-    bool result = getDirectoryEntry(index, newFolder); 
+    bool isDir = false;
+    bool result = getDirectoryEntryImpl(index, newFolder, &isDir);
     
-    if (result)
+    if (result && isDir)
     {
         combinePaths(currentDirectory, newFolder, currentDirectory);
         s_dirCountValid = false;
+        DEBUG_PRINT("gotoDirectory: %s\n", currentDirectory);
+        return true;
     }
     
-    DEBUG_PRINT("gotoDirectory: %s\n", currentDirectory);
-    return result;
+    DEBUG_PRINT("gotoDirectory rejected (idx=%lu, found=%d, isDir=%d)\n",
+                static_cast<unsigned long>(index), result ? 1 : 0, isDir ? 1 : 0);
+    return false;
 }
 
 bool DirectoryListing::getPath(const uint32_t index, char* filePath)
@@ -309,6 +393,9 @@ bool DirectoryListing::getDirectoryEntries(const uint32_t offset)
     if (res != FR_OK)
     {
         DEBUG_PRINT("f_opendir error: (%d)\n", res);
+        fileListing->clear();
+        fileListing->addString("LST1", 1);
+        fileListing->addTerminator(0, 0xFEFE);
         return false;
     }
 
@@ -365,7 +452,17 @@ bool DirectoryListing::getDirectoryEntries(const uint32_t offset)
     
     if (offset == 0)
     {
-		uint16_t totalCount = getDirectoryEntriesCount();
+        uint16_t totalCount;
+        if (!hasNext)
+        {
+            totalCount = filesProcessed;
+            s_cachedDirCount = totalCount;
+            s_dirCountValid = true;
+        }
+        else
+        {
+            totalCount = getDirectoryEntriesCount();
+        }
 		if (totalCount)
 		{
 			fileListing->addTerminator(hasNext ? 1 : 0, totalCount);
@@ -499,8 +596,12 @@ void DirectoryListing::combinePaths(const char* filePath1, const char* filePath2
     newPath[length + secondLength] = '\0';
 }
 
-bool DirectoryListing::getDirectoryEntry(const uint32_t index, char* filePath)
+static bool getDirectoryEntryImpl(const uint32_t index, char* filePath, bool* isDirOut)
 {
+    if (isDirOut)
+    {
+        *isDirOut = false;
+    }
     if (index >= 4096)
     {
         return false;
@@ -535,6 +636,10 @@ bool DirectoryListing::getDirectoryEntry(const uint32_t index, char* filePath)
                     const size_t nameLength = strnlen(currentEntry.fname, c_maxFilePathLength);
                     memcpy(filePath, currentEntry.fname, nameLength);
                     filePath[nameLength] = '\0';
+                    if (isDirOut)
+                    {
+                        *isDirOut = ((currentEntry.fattrib & AM_DIR) != 0);
+                    }
                     f_closedir(&dir);
                     return true;
                 }
@@ -557,6 +662,11 @@ bool DirectoryListing::getDirectoryEntry(const uint32_t index, char* filePath)
     return false;
 }
 
+bool DirectoryListing::getDirectoryEntry(const uint32_t index, char* filePath)
+{
+    return getDirectoryEntryImpl(index, filePath, nullptr);
+}
+
 static void assetLoadPart(FIL *fp, uint32_t part, uint32_t partSize, uint8_t *dst, uint32_t &bytesOut, bool &validOut)
 {
     bytesOut = 0;
@@ -565,29 +675,84 @@ static void assetLoadPart(FIL *fp, uint32_t part, uint32_t partSize, uint8_t *ds
     {
         return;
     }
-    if (f_lseek(fp, static_cast<FSIZE_t>(part) * partSize) != FR_OK)
     {
-        return;
+        const uint32_t irq = picostation::lockFileCmd();
+        if (picostation::g_sdioBusy || picostation::g_sdioAcceptData || s_sdioWriteOpen || s_sdioReadOpen)
+        {
+            picostation::unlockFileCmd(irq);
+            return;
+        }
+        picostation::g_assetLoading = true;
+        picostation::unlockFileCmd(irq);
     }
+    FRESULT fr = f_lseek(fp, static_cast<FSIZE_t>(part) * partSize);
     UINT br = 0;
-    if (f_read(fp, dst, partSize, &br) != FR_OK)
+    if (fr == FR_OK)
     {
-        return;
+        fr = f_read(fp, dst, partSize, &br);
     }
-    bytesOut = br;
-    validOut = br > 0;
+    bool aborted = false;
+    {
+        const uint32_t irq = picostation::lockFileCmd();
+        picostation::g_assetLoading = false;
+        aborted = (picostation::g_sdioBusy || picostation::g_sdioAcceptData ||
+                   s_sdioWriteOpen || s_sdioReadOpen || picostation::g_assetCacheDirty);
+        picostation::unlockFileCmd(irq);
+    }
+    if (!aborted && fr == FR_OK && br > 0)
+    {
+        bytesOut = br;
+        validOut = true;
+    }
+}
+
+static bool __attribute__((noinline)) __time_critical_func(assetCopySlotTo)(void *dst, uint32_t slotIdx, uint32_t bytes)
+{
+    {
+        const uint32_t irq = picostation::lockFileCmd();
+        if (picostation::g_sdioBusy || picostation::g_sdioAcceptData ||
+            s_sdioWriteOpen || s_sdioReadOpen || picostation::g_assetCacheDirty)
+        {
+            picostation::unlockFileCmd(irq);
+            return false;
+        }
+        picostation::g_assetLoading = true;
+        picostation::unlockFileCmd(irq);
+    }
+    memcpy(dst, s_sharedArena.asset.slot[slotIdx], bytes);
+    {
+        const uint32_t irq = picostation::lockFileCmd();
+        picostation::g_assetLoading = false;
+        picostation::unlockFileCmd(irq);
+    }
+    return true;
 }
 
 static void assetSetup(AssetKind kind, FIL *fp, uint32_t partSize)
 {
+    if (isSdioArenaLocked())
+    {
+        invalidateAssetCache();
+        return;
+    }
+    (void)consumeAssetCacheDirty();
     s_assetKind = kind;
     s_assetCur = 0;
-    assetLoadPart(fp, 0, partSize, s_assetSlot[0], s_assetBytes[0], s_assetValid[0]);
-    assetLoadPart(fp, 1, partSize, s_assetSlot[1], s_assetBytes[1], s_assetValid[1]);
+    assetLoadPart(fp, 0, partSize, s_sharedArena.asset.slot[0], s_assetBytes[0], s_assetValid[0]);
+    assetLoadPart(fp, 1, partSize, s_sharedArena.asset.slot[1], s_assetBytes[1], s_assetValid[1]);
 }
 
 static bool assetEnsure(AssetKind kind, FIL *fp, uint32_t part, uint32_t partSize)
 {
+    if (isSdioArenaLocked())
+    {
+        invalidateAssetCache();
+        return false;
+    }
+    if (consumeAssetCacheDirty())
+    {
+        invalidateAssetCache();
+    }
     if (s_assetKind != kind)
     {
         assetSetup(kind, fp, partSize);
@@ -595,30 +760,36 @@ static bool assetEnsure(AssetKind kind, FIL *fp, uint32_t part, uint32_t partSiz
     if (s_assetCur != part || !s_assetValid[part & 1u])
     {
         s_assetCur = part;
-        assetLoadPart(fp, part, partSize, s_assetSlot[part & 1u], s_assetBytes[part & 1u], s_assetValid[part & 1u]);
-        assetLoadPart(fp, part + 1u, partSize, s_assetSlot[(part + 1u) & 1u], s_assetBytes[(part + 1u) & 1u], s_assetValid[(part + 1u) & 1u]);
+        assetLoadPart(fp, part, partSize, s_sharedArena.asset.slot[part & 1u], s_assetBytes[part & 1u], s_assetValid[part & 1u]);
+        assetLoadPart(fp, part + 1u, partSize, s_sharedArena.asset.slot[(part + 1u) & 1u], s_assetBytes[(part + 1u) & 1u], s_assetValid[(part + 1u) & 1u]);
     }
     return s_assetValid[part & 1u];
 }
 
 static void assetAdvanceAndPrefetch(FIL *fp, uint32_t partSize)
 {
+    if (isSdioArenaLocked())
+    {
+        invalidateAssetCache();
+        return;
+    }
     const uint32_t done = s_assetCur;
-    assetLoadPart(fp, done + 2u, partSize, s_assetSlot[done & 1u], s_assetBytes[done & 1u], s_assetValid[done & 1u]);
+    assetLoadPart(fp, done + 2u, partSize, s_sharedArena.asset.slot[done & 1u], s_assetBytes[done & 1u], s_assetValid[done & 1u]);
     s_assetCur = done + 1u;
 }
 
 void DirectoryListing::openCover(const uint32_t index)
 {
-    s_assetKind = AssetKind::NONE;
+    invalidateAssetCache();
     char filePath[c_maxFilePathLength + 1];
     
     if (cover_fp.obj.fs)
 	{
 		f_close(&cover_fp);
+		memset(&cover_fp, 0, sizeof(FIL));
 	}
 	
-    if (!sd_present)
+    if (!sd_present || isSdioArenaLocked())
     {
 		return;
 	}
@@ -647,7 +818,11 @@ void DirectoryListing::openCover(const uint32_t index)
     
 	DEBUG_PRINT("openCover: %s\n", filePath);
 
-	f_open(&cover_fp, filePath, FA_READ);
+	if (f_open(&cover_fp, filePath, FA_READ) != FR_OK)
+	{
+		memset(&cover_fp, 0, sizeof(FIL));
+		return;
+	}
 	assetSetup(AssetKind::COVER, &cover_fp, 2114u);
 }
 
@@ -664,7 +839,7 @@ uint16_t* __time_critical_func(DirectoryListing::readCover)(const uint32_t part)
 
     if (assetEnsure(AssetKind::COVER, &cover_fp, part, 2114u))
     {
-        memcpy(&s_transferBuf[3], s_assetSlot[part & 1u], s_assetBytes[part & 1u]);
+        (void)assetCopySlotTo(&s_transferBuf[3], part & 1u, s_assetBytes[part & 1u]);
     }
     s_transferBuf[0] = 'P' | ('A' << 8);
     s_transferBuf[1] = 'R' | ('T' << 8);
@@ -676,7 +851,7 @@ uint16_t* __time_critical_func(DirectoryListing::readCover)(const uint32_t part)
 
 void DirectoryListing::openCheat(const uint32_t index)
 {
-    s_assetKind = AssetKind::NONE;
+    invalidateAssetCache();
     char filePath[c_maxFilePathLength + 1];
 
     if (cheat_fp.obj.fs)
@@ -684,7 +859,7 @@ void DirectoryListing::openCheat(const uint32_t index)
         f_close(&cheat_fp);
     }
 
-    if (!sd_present)
+    if (!sd_present || isSdioArenaLocked())
     {
         return;
     }
@@ -723,8 +898,11 @@ uint16_t* __time_critical_func(DirectoryListing::readCheat)(const uint32_t part)
     uint32_t readed = 0;
     if (assetEnsure(AssetKind::CHEAT, &cheat_fp, part, 2048u))
     {
-        readed = s_assetBytes[part & 1u];
-        memcpy(&s_transferBuf[3], s_assetSlot[part & 1u], readed);
+        const uint32_t bytes = s_assetBytes[part & 1u];
+        if (assetCopySlotTo(&s_transferBuf[3], part & 1u, bytes))
+        {
+            readed = bytes;
+        }
     }
     s_transferBuf[0] = 'C' | ('H' << 8);
     s_transferBuf[1] = 'T' | ('1' << 8);
@@ -736,13 +914,13 @@ uint16_t* __time_critical_func(DirectoryListing::readCheat)(const uint32_t part)
 
 void DirectoryListing::openBg(void)
 {
-    s_assetKind = AssetKind::NONE;
+    invalidateAssetCache();
     if (bg_fp.obj.fs)
     {
         f_close(&bg_fp);
     }
 
-    if (!sd_present)
+    if (!sd_present || isSdioArenaLocked())
     {
         return;
     }
@@ -766,8 +944,11 @@ uint16_t* __time_critical_func(DirectoryListing::readBg)(const uint32_t part)
     uint32_t readed = 0;
     if (assetEnsure(AssetKind::BG, &bg_fp, part, 2316u))
     {
-        readed = s_assetBytes[part & 1u];
-        memcpy(&s_transferBuf[4], s_assetSlot[part & 1u], readed);
+        const uint32_t bytes = s_assetBytes[part & 1u];
+        if (assetCopySlotTo(&s_transferBuf[4], part & 1u, bytes))
+        {
+            readed = bytes;
+        }
     }
     s_transferBuf[0] = 'P' | ('A' << 8);
     s_transferBuf[1] = 'R' | ('T' << 8);
@@ -780,13 +961,13 @@ uint16_t* __time_critical_func(DirectoryListing::readBg)(const uint32_t part)
 
 void DirectoryListing::openCfg(void)
 {
-    s_assetKind = AssetKind::NONE;
+    invalidateAssetCache();
     if (cfg_fp.obj.fs)
 	{
 		f_close(&cfg_fp);
 	}
 	
-    if (!sd_present)
+    if (!sd_present || isSdioArenaLocked())
     {
 		return;
 	}
@@ -885,8 +1066,11 @@ uint16_t* __time_critical_func(DirectoryListing::readCfg)(void)
     uint32_t readed = 0;
     if (assetEnsure(AssetKind::CFG, &cfg_fp, 0, 2048u))
     {
-        readed = s_assetBytes[0];
-        memcpy(reinterpret_cast<uint8_t *>(&s_transferBuf[138]), s_assetSlot[0], readed);
+        const uint32_t bytes = s_assetBytes[0];
+        if (assetCopySlotTo(reinterpret_cast<uint8_t *>(&s_transferBuf[138]), 0u, bytes))
+        {
+            readed = bytes;
+        }
     }
     s_transferBuf[0] = 'C' | ('F' << 8);
     s_transferBuf[1] = 'G' | ('1' << 8);
@@ -1130,7 +1314,7 @@ void DirectoryListing::openSysInfo(void)
     s_sysInfo.sdTotalMB = s_cachedSdTotalMB;
     s_sysInfo.sdUsedMB  = s_cachedSdUsedMB;
 
-    strncpy(s_sysInfo.fwVersion, "2.8", sizeof(s_sysInfo.fwVersion) - 1u);
+    strncpy(s_sysInfo.fwVersion, "2.9", sizeof(s_sysInfo.fwVersion) - 1u);
 }
 
 uint16_t* __time_critical_func(DirectoryListing::readSysInfo)(void)
@@ -1309,6 +1493,618 @@ uint16_t* __time_critical_func(DirectoryListing::readLastGame)(void)
     memcpy(s_transferBuf, s_lastGameCache, sizeof(s_lastGameCache));
     return s_transferBuf;
 }
+
+// ---- Bidirectional SDIO (BIOS Dumper & Memory Card Backup/Restore) ----
+// All FatFS objects and path buffers are static so Core 1 stack usage stays minimal.
+
+struct __attribute__((packed)) PicoSdioStatus
+{
+    char     magic[4];   // "SDI1"
+    uint16_t seq;
+    uint8_t  state;      // 0=IDLE,1=OK,2=ERR_NOSD,3=ERR_OPEN,4=ERR_WRITE,5=ERR_SIZE,6=ERR_NAME,7=ERR_READ
+    uint8_t  op;
+    uint32_t bytesDone;
+    uint32_t chunkCrc32;
+    uint32_t totalCrc32;
+    uint32_t reserved[3];
+};
+static_assert(sizeof(PicoSdioStatus) == 32u, "PicoSdioStatus must be 32 bytes");
+
+enum SdioOpCode : uint8_t
+{
+    kSdioOpOpenWrite   = 1,
+    kSdioOpWriteChunk  = 4,
+    kSdioOpCloseCommit = 5,
+    kSdioOpListSaves   = 6,
+    kSdioOpOpenRead    = 7,
+    kSdioOpReadChunk   = 8,
+    kSdioOpCloseRead   = 9,
+    kSdioOpDelete      = 10
+};
+
+enum SdioStateCode : uint8_t
+{
+    kSdioIdle     = 0,
+    kSdioOk       = 1,
+    kSdioErrNoSd  = 2,
+    kSdioErrOpen  = 3,
+    kSdioErrWrite = 4,
+    kSdioErrSize  = 5,
+    kSdioErrName  = 6,
+    kSdioErrRead  = 7
+};
+
+static PicoSdioStatus s_sdioStatus = { {'S','D','I','1'}, 0, kSdioIdle, 0, 0, 0, 0, {0, 0, 0} };
+static uint32_t       s_sdioTotalCrc = 0xFFFFFFFFu;
+static uint32_t       s_sdioPrevTotalCrc = 0xFFFFFFFFu;
+static uint16_t       s_sdioExpectedChunk = 0;
+static uint32_t       s_sdioBytesWritten = 0;
+
+// Zero-RAM-cost aliases into s_sharedArena.sdio.work (aligned, typed union in slot 0).
+#define s_sdioFp      (s_sharedArena.sdio.work.fp)
+#define s_sdioDir     (s_sharedArena.sdio.work.dir)
+#define s_sdioFi      (s_sharedArena.sdio.work.fi)
+#define s_sdioTmpPath (s_sharedArena.sdio.work.tmpPath)
+#define s_sdioDstPath (s_sharedArena.sdio.work.dstPath)
+#define s_sdioBakPath (s_sharedArena.sdio.work.bakPath)
+#define s_sdioNameBuf (s_sharedArena.sdio.work.nameBuf)
+
+static uint32_t sdioCrc32Update(uint32_t crc, const uint8_t *data, uint32_t len)
+{
+    for (uint32_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+        for (uint8_t b = 0; b < 8u; b++)
+        {
+            const uint32_t mask = -(crc & 1u);
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return crc;
+}
+
+static bool sdioIsSafeName(const char *name)
+{
+    if (!name || name[0] == '\0') return false;
+    size_t len = 0;
+    for (; name[len] != '\0'; len++)
+    {
+        if (len >= 56u) return false;
+        const char c = name[len];
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    if (name[0] == '.') return false;
+    for (size_t i = 0; i + 1u < len; i++)
+    {
+        if (name[i] == '.' && name[i + 1u] == '.') return false;
+    }
+    return true;
+}
+
+static bool sdioIsMcFile(const FILINFO &fi)
+{
+    if ((fi.fattrib & AM_DIR) || (fi.fattrib & AM_HID)) return false;
+    if (fi.fsize != 131072u) return false;
+    const size_t n = strlen(fi.fname);
+    if (n < 4u) return false;
+    const char *ext = fi.fname + n - 4u;
+    return (strcasecmp(ext, ".mcr") == 0 ||
+            strcasecmp(ext, ".mcd") == 0 ||
+            strcasecmp(ext, ".bin") == 0);
+}
+
+static void sdioSetStatus(uint8_t op, uint8_t state, uint32_t bytesDone, uint32_t chunkCrc, uint32_t totalCrc)
+{
+    memcpy(s_sdioStatus.magic, "SDI1", 4);
+    s_sdioStatus.seq = static_cast<uint16_t>(s_sdioStatus.seq + 1u);
+    s_sdioStatus.op = op;
+    s_sdioStatus.state = state;
+    s_sdioStatus.bytesDone = bytesDone;
+    s_sdioStatus.chunkCrc32 = chunkCrc;
+    s_sdioStatus.totalCrc32 = totalCrc;
+    s_sdioStatus.reserved[0] = 0;
+    s_sdioStatus.reserved[1] = 0;
+    s_sdioStatus.reserved[2] = 0;
+}
+
+void DirectoryListing::closeSdioIfOpen(void)
+{
+    if (s_sdioWriteOpen || s_sdioReadOpen)
+    {
+        if (s_sdioFp.obj.fs != nullptr)
+        {
+            f_close(&s_sdioFp);
+        }
+        if (s_sdioWriteOpen && s_sdioTmpPath[0] != '\0')
+        {
+            f_unlink(s_sdioTmpPath);
+        }
+    }
+    memset(&s_sdioFp, 0, sizeof(s_sdioFp));
+    s_sdioWriteOpen = false;
+    s_sdioReadOpen = false;
+    s_sdioTmpPath[0] = '\0';
+    s_sdioDstPath[0] = '\0';
+    s_sdioBakPath[0] = '\0';
+    s_sdioTotalCrc = 0xFFFFFFFFu;
+    s_sdioPrevTotalCrc = 0xFFFFFFFFu;
+    s_sdioExpectedChunk = 0;
+    s_sdioBytesWritten = 0;
+    invalidateAssetCache();
+    {
+        const uint32_t irq = picostation::lockFileCmd();
+        picostation::g_sdioAcceptData = false;
+        picostation::g_sdioBusy = false;
+        picostation::g_sdioInExec = false;
+        picostation::g_sdioBufLen = 0;
+        picostation::g_assetCacheDirty = true;
+        picostation::unlockFileCmd(irq);
+    }
+}
+
+static bool sdioEnsureDir(const char *subDir)
+{
+    FRESULT mk = f_mkdir("/Dumps");
+    if (mk != FR_OK && mk != FR_EXIST)
+    {
+        return false;
+    }
+    mk = f_mkdir(subDir);
+    return (mk == FR_OK || mk == FR_EXIST);
+}
+
+static void sdioCleanupOrphanTmps(const char *dir)
+{
+    for (int pass = 0; pass < 16; pass++)
+    {
+        bool removed = false;
+        if (f_opendir(&s_sdioDir, dir) != FR_OK)
+        {
+            return;
+        }
+        while (f_readdir(&s_sdioDir, &s_sdioFi) == FR_OK && s_sdioFi.fname[0] != '\0')
+        {
+            if (s_sdioFi.fattrib & AM_DIR) continue;
+            const size_t n = strlen(s_sdioFi.fname);
+            if (n > 4u && strcasecmp(s_sdioFi.fname + n - 4u, ".tmp") == 0)
+            {
+                snprintf(s_sdioTmpPath, sizeof(s_sdioTmpPath), "%s/%s", dir, s_sdioFi.fname);
+                removed = true;
+                break;
+            }
+        }
+        f_closedir(&s_sdioDir);
+        if (!removed) break;
+        f_unlink(s_sdioTmpPath);
+        s_sdioTmpPath[0] = '\0';
+    }
+}
+
+void DirectoryListing::execSdio(uint16_t cmdArg)
+{
+    invalidateAssetCache();
+    (void)consumeAssetCacheDirty();
+    const uint8_t op = static_cast<uint8_t>((cmdArg >> 12) & 0x0Fu);
+    const uint16_t param = static_cast<uint16_t>(cmdArg & 0x0FFFu);
+
+    uint32_t len = 0;
+    {
+        const uint32_t irq = picostation::lockFileCmd();
+        len = picostation::g_sdioBufLen;
+        if (len > sizeof(picostation::g_sdioBuf)) len = sizeof(picostation::g_sdioBuf);
+        picostation::g_sdioAcceptData = false;
+        picostation::unlockFileCmd(irq);
+    }
+    __dmb();
+
+    uint8_t *buf = const_cast<uint8_t *>(picostation::g_sdioBuf);
+
+    if (!sd_present)
+    {
+        closeSdioIfOpen();
+        sdioSetStatus(op, kSdioErrNoSd, 0, 0, 0);
+        return;
+    }
+
+    switch (op)
+    {
+        case kSdioOpOpenWrite:
+        {
+            closeSdioIfOpen();
+            size_t n = (len < sizeof(s_sdioNameBuf) - 1u) ? len : (sizeof(s_sdioNameBuf) - 1u);
+            memcpy(s_sdioNameBuf, buf, n);
+            s_sdioNameBuf[n] = '\0';
+            if (!sdioIsSafeName(s_sdioNameBuf))
+            {
+                sdioSetStatus(op, kSdioErrName, 0, 0, 0);
+                return;
+            }
+            const char *dir = (param == 0u) ? "/Dumps/BIOS" : "/Dumps/MemoryCards";
+            if (!sdioEnsureDir(dir))
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            sdioCleanupOrphanTmps(dir);
+            snprintf(s_sdioDstPath, sizeof(s_sdioDstPath), "%s/%s", dir, s_sdioNameBuf);
+            uint32_t suffixIdx = 0u;
+            if (param == 1u && f_stat(s_sdioDstPath, &s_sdioFi) == FR_OK)
+            {
+                const char *dot = strrchr(s_sdioNameBuf, '.');
+                const size_t stemLen = dot ? static_cast<size_t>(dot - s_sdioNameBuf) : strlen(s_sdioNameBuf);
+                const char *ext = dot ? dot : "";
+                bool foundFree = false;
+                for (uint32_t s = 1u; s <= 99u; s++)
+                {
+                    snprintf(s_sdioDstPath, sizeof(s_sdioDstPath), "%s/%.*s_%02u%s",
+                             dir, static_cast<int>(stemLen), s_sdioNameBuf, static_cast<unsigned>(s), ext);
+                    if (f_stat(s_sdioDstPath, &s_sdioFi) != FR_OK)
+                    {
+                        suffixIdx = s;
+                        foundFree = true;
+                        break;
+                    }
+                }
+                if (!foundFree)
+                {
+                    s_sdioDstPath[0] = '\0';
+                    sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                    return;
+                }
+            }
+            snprintf(s_sdioTmpPath, sizeof(s_sdioTmpPath), "%s.tmp", s_sdioDstPath);
+            memset(&s_sdioFp, 0, sizeof(s_sdioFp));
+            if (f_open(&s_sdioFp, s_sdioTmpPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)
+            {
+                s_sdioTmpPath[0] = '\0';
+                s_sdioDstPath[0] = '\0';
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            s_sdioWriteOpen = true;
+            s_sdioTotalCrc = 0xFFFFFFFFu;
+            s_sdioPrevTotalCrc = 0xFFFFFFFFu;
+            s_sdioExpectedChunk = 0;
+            s_sdioBytesWritten = 0;
+            sdioSetStatus(op, kSdioOk, suffixIdx, 0, 0);
+            break;
+        }
+
+        case kSdioOpWriteChunk:
+        {
+            if (!s_sdioWriteOpen || s_sdioFp.obj.fs == nullptr)
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            if (len == 0u || len > 2048u || param > 255u)
+            {
+                sdioSetStatus(op, kSdioErrSize, s_sdioBytesWritten, 0, ~s_sdioTotalCrc);
+                return;
+            }
+            const bool isNext = (param == s_sdioExpectedChunk);
+            const bool isRetryPrev = (s_sdioExpectedChunk > 0u && param == static_cast<uint16_t>(s_sdioExpectedChunk - 1u));
+            if (!isNext && !isRetryPrev)
+            {
+                sdioSetStatus(op, kSdioErrSize, s_sdioBytesWritten, 0, ~s_sdioTotalCrc);
+                return;
+            }
+            const FSIZE_t off = static_cast<FSIZE_t>(param) * 2048u;
+            if (f_tell(&s_sdioFp) != off)
+            {
+                if (f_lseek(&s_sdioFp, off) != FR_OK)
+                {
+                    sdioSetStatus(op, kSdioErrWrite, s_sdioBytesWritten, 0, ~s_sdioTotalCrc);
+                    return;
+                }
+            }
+            const uint32_t chunkCrc = pmCrc32(buf, len);
+            UINT bw = 0;
+            if (f_write(&s_sdioFp, buf, len, &bw) != FR_OK || bw != len)
+            {
+                sdioSetStatus(op, kSdioErrWrite, s_sdioBytesWritten, chunkCrc, ~s_sdioTotalCrc);
+                return;
+            }
+            if (isNext)
+            {
+                s_sdioPrevTotalCrc = s_sdioTotalCrc;
+                s_sdioTotalCrc = sdioCrc32Update(s_sdioTotalCrc, buf, len);
+                s_sdioExpectedChunk++;
+                s_sdioBytesWritten += len;
+            }
+            else
+            {
+                s_sdioTotalCrc = sdioCrc32Update(s_sdioPrevTotalCrc, buf, len);
+            }
+            sdioSetStatus(op, kSdioOk, s_sdioBytesWritten, chunkCrc, ~s_sdioTotalCrc);
+            break;
+        }
+
+        case kSdioOpCloseCommit:
+        {
+            const uint32_t finalCrc = ~s_sdioTotalCrc;
+            const uint32_t finalBytes = s_sdioBytesWritten;
+            if (!s_sdioWriteOpen || s_sdioFp.obj.fs == nullptr)
+            {
+                closeSdioIfOpen();
+                sdioSetStatus(op, (param != 0u) ? kSdioOk : kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            if (param != 0u)
+            {
+                closeSdioIfOpen();
+                sdioSetStatus(op, kSdioOk, 0, 0, 0);
+                return;
+            }
+            if (len == 8u)
+            {
+                const uint32_t expCrc = static_cast<uint32_t>(buf[0]) |
+                                        (static_cast<uint32_t>(buf[1]) << 8) |
+                                        (static_cast<uint32_t>(buf[2]) << 16) |
+                                        (static_cast<uint32_t>(buf[3]) << 24);
+                const uint32_t expBytes = static_cast<uint32_t>(buf[4]) |
+                                          (static_cast<uint32_t>(buf[5]) << 8) |
+                                          (static_cast<uint32_t>(buf[6]) << 16) |
+                                          (static_cast<uint32_t>(buf[7]) << 24);
+                if (expCrc != finalCrc || expBytes != finalBytes)
+                {
+                    closeSdioIfOpen();
+                    sdioSetStatus(op, kSdioErrWrite, finalBytes, 0, finalCrc);
+                    return;
+                }
+            }
+            const FRESULT sy = f_sync(&s_sdioFp);
+            const FRESULT cl = f_close(&s_sdioFp);
+            memset(&s_sdioFp, 0, sizeof(s_sdioFp));
+            if (sy != FR_OK || cl != FR_OK)
+            {
+                f_unlink(s_sdioTmpPath);
+                s_sdioWriteOpen = false;
+                s_sdioTmpPath[0] = '\0';
+                s_sdioDstPath[0] = '\0';
+                sdioSetStatus(op, kSdioErrWrite, finalBytes, 0, finalCrc);
+                return;
+            }
+            snprintf(s_sdioBakPath, sizeof(s_sdioBakPath), "%s.bak", s_sdioDstPath);
+            const bool hadDst = (f_stat(s_sdioDstPath, &s_sdioFi) == FR_OK);
+            if (hadDst)
+            {
+                f_unlink(s_sdioBakPath);
+                if (f_rename(s_sdioDstPath, s_sdioBakPath) != FR_OK)
+                {
+                    f_unlink(s_sdioTmpPath);
+                    s_sdioWriteOpen = false;
+                    s_sdioTmpPath[0] = '\0';
+                    s_sdioDstPath[0] = '\0';
+                    s_sdioBakPath[0] = '\0';
+                    sdioSetStatus(op, kSdioErrWrite, finalBytes, 0, finalCrc);
+                    return;
+                }
+            }
+            const FRESULT rn = f_rename(s_sdioTmpPath, s_sdioDstPath);
+            if (rn != FR_OK)
+            {
+                if (hadDst)
+                {
+                    f_rename(s_sdioBakPath, s_sdioDstPath);
+                }
+                f_unlink(s_sdioTmpPath);
+                s_sdioWriteOpen = false;
+                s_sdioTmpPath[0] = '\0';
+                s_sdioDstPath[0] = '\0';
+                s_sdioBakPath[0] = '\0';
+                sdioSetStatus(op, kSdioErrWrite, finalBytes, 0, finalCrc);
+                return;
+            }
+            if (hadDst)
+            {
+                f_unlink(s_sdioBakPath);
+            }
+            s_sdioWriteOpen = false;
+            s_sdioTmpPath[0] = '\0';
+            s_sdioDstPath[0] = '\0';
+            s_sdioBakPath[0] = '\0';
+            sdioSetStatus(op, kSdioOk, finalBytes, 0, finalCrc);
+            break;
+        }
+
+        case kSdioOpListSaves:
+        {
+            closeSdioIfOpen();
+            if (!sdioEnsureDir("/Dumps/MemoryCards"))
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            sdioCleanupOrphanTmps("/Dumps/MemoryCards");
+            memset(buf, 0, 2048u);
+            memcpy(buf, "MCLS", 4);
+            uint16_t count = 0;
+            if (f_opendir(&s_sdioDir, "/Dumps/MemoryCards") != FR_OK)
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            while (count < 32u)
+            {
+                if (f_readdir(&s_sdioDir, &s_sdioFi) != FR_OK || s_sdioFi.fname[0] == '\0')
+                {
+                    break;
+                }
+                if (!sdioIsMcFile(s_sdioFi)) continue;
+                char *dst = reinterpret_cast<char *>(buf + 8u + static_cast<uint32_t>(count) * 60u);
+                strncpy(dst, s_sdioFi.fname, 59u);
+                dst[59] = '\0';
+                count++;
+            }
+            f_closedir(&s_sdioDir);
+            buf[4] = static_cast<uint8_t>(count & 0xFFu);
+            buf[5] = static_cast<uint8_t>((count >> 8) & 0xFFu);
+            buf[6] = 0;
+            buf[7] = 0;
+            const uint32_t irq = picostation::lockFileCmd();
+            picostation::g_sdioBufLen = 2048u;
+            picostation::unlockFileCmd(irq);
+            sdioSetStatus(op, kSdioOk, count, pmCrc32(buf, 2048u), 0);
+            break;
+        }
+
+        case kSdioOpOpenRead:
+        {
+            closeSdioIfOpen();
+            if (f_opendir(&s_sdioDir, "/Dumps/MemoryCards") != FR_OK)
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            uint16_t cur = 0;
+            bool found = false;
+            while (true)
+            {
+                if (f_readdir(&s_sdioDir, &s_sdioFi) != FR_OK || s_sdioFi.fname[0] == '\0')
+                {
+                    break;
+                }
+                if (!sdioIsMcFile(s_sdioFi)) continue;
+                if (cur == param)
+                {
+                    snprintf(s_sdioDstPath, sizeof(s_sdioDstPath), "/Dumps/MemoryCards/%s", s_sdioFi.fname);
+                    found = true;
+                    break;
+                }
+                cur++;
+            }
+            f_closedir(&s_sdioDir);
+            if (!found)
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            memset(&s_sdioFp, 0, sizeof(s_sdioFp));
+            if (f_open(&s_sdioFp, s_sdioDstPath, FA_READ) != FR_OK)
+            {
+                s_sdioDstPath[0] = '\0';
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            if (f_size(&s_sdioFp) != 131072u)
+            {
+                f_close(&s_sdioFp);
+                memset(&s_sdioFp, 0, sizeof(s_sdioFp));
+                closeSdioIfOpen();
+                sdioSetStatus(op, kSdioErrSize, 0, 0, 0);
+                return;
+            }
+            s_sdioReadOpen = true;
+            sdioSetStatus(op, kSdioOk, 131072u, 0, 0);
+            break;
+        }
+
+        case kSdioOpReadChunk:
+        {
+            if (!s_sdioReadOpen || s_sdioFp.obj.fs == nullptr)
+            {
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            const FSIZE_t off = static_cast<FSIZE_t>(param) * 2048u;
+            if (off >= 131072u || f_lseek(&s_sdioFp, off) != FR_OK)
+            {
+                sdioSetStatus(op, kSdioErrRead, 0, 0, 0);
+                return;
+            }
+            UINT br = 0;
+            const FRESULT rd = f_read(&s_sdioFp, buf, 2048u, &br);
+            if (rd != FR_OK || br != 2048u)
+            {
+                sdioSetStatus(op, kSdioErrRead, static_cast<uint32_t>(off) + br, 0, 0);
+                return;
+            }
+            const uint32_t irq = picostation::lockFileCmd();
+            picostation::g_sdioBufLen = 2048u;
+            picostation::unlockFileCmd(irq);
+            const uint32_t chunkCrc = pmCrc32(buf, 2048u);
+            sdioSetStatus(op, kSdioOk, static_cast<uint32_t>(off) + 2048u, chunkCrc, 0);
+            break;
+        }
+
+        case kSdioOpCloseRead:
+        {
+            closeSdioIfOpen();
+            sdioSetStatus(op, kSdioOk, 0, 0, 0);
+            break;
+        }
+
+        case kSdioOpDelete:
+        {
+            // Copy filename off shared arena before closeSdioIfOpen() clears it.
+            char delName[60];
+            size_t n = (len < sizeof(delName) - 1u) ? len : (sizeof(delName) - 1u);
+            memcpy(delName, buf, n);
+            delName[n] = '\0';
+
+            closeSdioIfOpen();
+            {
+                const uint32_t irq = picostation::lockFileCmd();
+                picostation::g_sdioBusy = true;
+                picostation::g_sdioInExec = true;
+                picostation::unlockFileCmd(irq);
+            }
+
+            const size_t slen = strlen(delName);
+            if (!sdioIsSafeName(delName) || slen < 5u ||
+                strcasecmp(delName + slen - 4u, ".mcr") != 0)
+            {
+                sdioSetStatus(op, kSdioErrName, 0, 0, 0);
+                return;
+            }
+            snprintf(s_sdioDstPath, sizeof(s_sdioDstPath), "/Dumps/MemoryCards/%s", delName);
+            if (f_stat(s_sdioDstPath, &s_sdioFi) != FR_OK || (s_sdioFi.fattrib & AM_DIR))
+            {
+                s_sdioDstPath[0] = '\0';
+                sdioSetStatus(op, kSdioErrOpen, 0, 0, 0);
+                return;
+            }
+            const FRESULT ul = f_unlink(s_sdioDstPath);
+            s_sdioDstPath[0] = '\0';
+            if (ul != FR_OK)
+            {
+                sdioSetStatus(op, kSdioErrWrite, 0, 0, 0);
+                return;
+            }
+            sdioSetStatus(op, kSdioOk, 0, 0, 0);
+            break;
+        }
+
+        default:
+            sdioSetStatus(op, kSdioErrName, 0, 0, 0);
+            break;
+    }
+}
+
+uint16_t* __time_critical_func(DirectoryListing::readSdioStatus)(void)
+{
+    memset(s_transferBuf, 0, sizeof(s_transferBuf));
+    memcpy(s_transferBuf, &s_sdioStatus, sizeof(s_sdioStatus));
+    return s_transferBuf;
+}
+
+uint16_t* __time_critical_func(DirectoryListing::readSdioData)(void)
+{
+    memset(s_transferBuf, 0, sizeof(s_transferBuf));
+    memcpy(s_transferBuf, const_cast<const uint8_t *>(picostation::g_sdioBuf), 2048u);
+    return s_transferBuf;
+}
+
+#undef s_sdioFp
+#undef s_sdioDir
+#undef s_sdioFi
+#undef s_sdioTmpPath
+#undef s_sdioDstPath
+#undef s_sdioBakPath
+#undef s_sdioNameBuf
 
 }  // namespace picostation
 

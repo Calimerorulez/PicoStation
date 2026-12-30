@@ -47,11 +47,31 @@ typedef enum {
     PICO_EXT_SD_REMOUNT      = 12 // arg (12<<1)=unmount / (12<<1)|1=remount SD
 } PicoExtendedCmd;
 
+// Bidirectional SDIO opcodes sent via PICO_CMD_IO_COMMAND: arg = (op << 12) | (param & 0x0FFF)
+typedef enum {
+    PICO_SDIO_OP_OPEN_WRITE   = 1, // param: 0=/Dumps/BIOS, 1=/Dumps/MemoryCards (name in buf)
+    PICO_SDIO_OP_RESET_BUF    = 2, // Core 0 immediate: len=0, accept=true
+    PICO_SDIO_OP_RLE_WORD     = 3, // Core 0 immediate: repeat last LE16 word param times
+    PICO_SDIO_OP_WRITE_CHUNK  = 4, // param: chunkIdx (offset = idx * 2048)
+    PICO_SDIO_OP_CLOSE_COMMIT = 5, // param: 0=commit rename, 1=abort unlink .tmp
+    PICO_SDIO_OP_LIST_SAVES   = 6, // list up to 32 x 128KB .mcr/.mcd/.bin in /Dumps/MemoryCards
+    PICO_SDIO_OP_OPEN_READ    = 7, // param: index 0..31 in /Dumps/MemoryCards
+    PICO_SDIO_OP_READ_CHUNK   = 8, // param: chunkIdx 0..63 (2048 B)
+    PICO_SDIO_OP_CLOSE_READ   = 9, // close read handle
+    PICO_SDIO_OP_DELETE       = 10 // delete /Dumps/MemoryCards/<safe>.mcr (name in buf)
+} PicoSdioOp;
+
+static inline uint16_t picoSdioArg(uint8_t op, uint16_t param) {
+    return (uint16_t)(((uint16_t)(op & 0x0Fu) << 12) | (param & 0x0FFFu));
+}
+
 // Exact PM virtual LBAs (drive sector = 4650 + LBA)
 #define PICO_LBA_LISTING      100 // sector 4750 ("LST1")
 #define PICO_LBA_CFG          150 // sector 4800 ("CFG1" / "DEAD")
 #define PICO_LBA_SYSINFO      160 // sector 4810 ("SYS1" RP2040 telemetry)
 #define PICO_LBA_LASTGAME     165 // sector 4815 ("LSTG" / "DEAD" last played game)
+#define PICO_LBA_SDIO_STATUS  170 // sector 4820 ("SDI1" bidirectional SDIO status)
+#define PICO_LBA_SDIO_DATA    171 // sector 4821 (2048 B SDIO read/list payload)
 #define PICO_LBA_COVER_BASE   200 // sectors 4850..4857 (8 x 2114 B, "PART" / "DEAD")
 #define PICO_LBA_CHEAT_BASE   250 // sectors 4900..4902 (3 x 2048 B, "CHT1" / "CHT0")
 #define PICO_LBA_BG_BASE      300 // sectors 4950..4983 (34 x 2316 B, "PART" / "DEAD")

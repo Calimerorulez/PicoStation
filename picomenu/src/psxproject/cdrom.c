@@ -53,6 +53,7 @@ void (*g_cdromInt1Hook)(void) = NULL;
 #define CDROM_BUSY (CDROM_HSTS & CDROM_HSTS_BUSYSTS)
 
 void initCDROM(void) {
+    g_cdromInt1Hook = NULL;
     BIU_DEV5_CTRL = 0x00020943; // Configure bus
     DMA_DPCR |= DMA_DPCR_CH_ENABLE(DMA_CDROM); // Enable DMA
 
@@ -305,6 +306,32 @@ void startCDROMRead(uint32_t lba, void *ptr, size_t numSectors, size_t sectorSiz
         }
     }
     //DEBUG_PRINT("Finish read\n");
+}
+
+void abortAsyncCDROMRead(void) {
+    if (!cdromBusy) {
+        return;
+    }
+    /* Give an in-flight READ_N + PAUSE INT2 up to ~150 ms to finish naturally. */
+    for (int w = 0; w < 1500 && cdromBusy; w++) {
+        delayMicroseconds(100);
+    }
+    if (!cdromBusy) {
+        return;
+    }
+    bool irqWasEnabled = disableInterrupts();
+    cdromReadDataNumSectors = 0;
+    s_waitingPauseInt2 = false;
+    if (irqWasEnabled) {
+        enableInterrupts();
+    }
+    issueCDROMCommand(CDROM_CMD_PAUSE, NULL, 0);
+    waitForINT3();
+    for (int w = 0; w < 3000 && waitingForInt2 && waitingForInt5; w++) {
+        delayMicroseconds(100);
+    }
+    s_waitingPauseInt2 = false;
+    cdromBusy = false;
 }
 
 void updateCDROM_TOC(void) {

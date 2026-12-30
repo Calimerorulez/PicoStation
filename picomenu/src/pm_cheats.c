@@ -383,8 +383,9 @@ int pmCheatsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     if (s_loadState == 3) {
         pmPrintString(chain, font, 24, 40, g_lang->cheatNotFound, 158);
         char foot[64];
-        snprintf(foot, sizeof(foot), "\t\t %c %s", (char)g_cfg.backGlyph, g_lang->back);
-        pmPrintString(chain, font, 20, 178, foot, 160);
+        snprintf(foot, sizeof(foot), "%c %s", (char)g_cfg.backGlyph, g_lang->back);
+        int fw = pmMeasureString(foot);
+        pmPrintString(chain, font, 15 + (150 - fw) / 2, 181, foot, 163);
         return 0;
     }
 
@@ -438,6 +439,16 @@ int pmCheatsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     char help[96];
     snprintf(help, sizeof(help), g_lang->cheatHelpFmt,
              (char)g_cfg.openGlyph, (char)g_cfg.backGlyph, g_lang->back);
-    pmPrintString(chain, font, 20, 175, help, 165);
+    char *nl = strchr(help, '\n');
+    if (nl) {
+        *nl = '\0';
+        int w1 = pmMeasureString(help);
+        int w2 = pmMeasureString(nl + 1);
+        pmPrintString(chain, font, 15 + (150 - w1) / 2, 174, help, 163);
+        pmPrintString(chain, font, 15 + (150 - w2) / 2, 187, nl + 1, 163);
+    } else {
+        int w1 = pmMeasureString(help);
+        pmPrintString(chain, font, 15 + (150 - w1) / 2, 174, help, 163);
+    }
     return 0;
 }

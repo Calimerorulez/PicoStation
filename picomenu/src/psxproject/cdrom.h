@@ -43,6 +43,7 @@ void waitForINT3();
 
 
 void startCDROMRead(uint32_t lba, void *ptr, size_t numSectors, size_t sectorSize, bool doubleSpeed, bool wait);
+void abortAsyncCDROMRead(void);
 
 bool readDiscName(char *output);
 

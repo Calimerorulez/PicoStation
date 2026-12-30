@@ -481,7 +481,9 @@ void pmBootStepAndDraw(DMAChain *chain, const TextureInfo *font) {
                 // Match official PM: ALWAYS send GameID (0x21) to Port 0 & Port 1
                 // unconditionally (no 0x20 ping gate -> works with OWMC, MemCard PRO, SD2PSX!)
                 sendGameID(s_sendIdStr, 0x03u);
-                checkNoOverclockList(s_sendIdStr);
+            }
+            if (s_bootPath[0] != '\0') {
+                checkNoOverclockList(s_bootPath);
             }
             s_step = 9;
             break;
@@ -556,17 +558,31 @@ void pmBootStepAndDraw(DMAChain *chain, const TextureInfo *font) {
         }
 
         case 102: {
-            // Stop the drive cleanly, then ask RP2040 to pulse physical Pin::RESET so
-            // CPU + GPU + SPU + HC05 reboot in sync (eliminates the Sony->PlayStation
-            // logo delay on Full Boot while preserving mounted disc, options & MemCard GameID).
+            // Stop the drive cleanly, waiting for INT3 (+ INT2 when issued) just like
+            // Fast Boot case 10 so HC05 is idle before PICO_EXT_HARD_RESET is sent.
             issueCDROMCommand(CDROM_CMD_STOP, NULL, 0);
-            waitForINT3();
+            for (int i = 0; i < 400 && waitingForInt3; i++) {
+                delayMicroseconds(1000);
+            }
+            if (waitingForInt5 && !waitingForInt3) {
+                for (int i = 0; i < 1000 && waitingForInt2; i++) {
+                    delayMicroseconds(1000);
+                }
+            }
             picoSendCommand(PICO_CMD_EXTENDED, (uint16_t)((PICO_EXT_HARD_RESET << 1) | 1));
             // Give RP2040 up to 500 ms to assert Pin::RESET; if RESET wire is absent,
-            // fall back cleanly to a software BIOS reset.
+            // silence SPU/timers and fall back cleanly to a software BIOS reset.
             for (int i = 0; i < 500; i++) {
                 delayMicroseconds(1000);
             }
+            stopChannels(ALL_CHANNELS);
+            SPU_MASTER_VOL_L = 0;
+            SPU_MASTER_VOL_R = 0;
+            SPU_CTRL &= (uint16_t)~(SPU_CTRL_IRQ_ENABLE | SPU_CTRL_UNMUTE | SPU_CTRL_XFER_BITMASK |
+                                    SPU_CTRL_CDDA | SPU_CTRL_EXT | SPU_CTRL_REVERB);
+            TIMER_CTRL(0) = 0;
+            TIMER_CTRL(1) = 0;
+            TIMER_CTRL(2) = 0;
             CDROM_ADDRESS = 1;
             CDROM_HINTMSK_W = 0;
             CDROM_HCLRCTL = 0x1F;

@@ -1,6 +1,7 @@
 #include "status_led.h"
 
 #include "pico/stdlib.h"
+#include "picostation.h"
 #include "values.h"
 
 namespace picostation {
@@ -134,7 +135,7 @@ void __time_critical_func(tick)() {
         return;
     }
 
-    const uint64_t now = time_us_64();
+    const uint64_t now = picostation::fastTimeUs64();
     if (static_cast<int64_t>(now - s_phaseDeadlineUs) < 0) {
         return;
     }

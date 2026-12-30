@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PicoManager 2.6 — Open-source SD Card Manager & PicoPlayer Audio Encoder.
+PicoManager 2.6.1 — Open-source SD Card Manager & PicoPlayer Audio Encoder.
 PU-20 inspired desktop GUI (PT-BR / EN) for Linux and Windows.
 Includes Forensics tab: sd-forensic CLI/JSON integration + PS1 image hash verifier.
 """
@@ -57,7 +57,7 @@ from core import (
     verify_ps1_images,
 )
 
-APP_VERSION = "2.6"
+APP_VERSION = "2.6.1"
 
 # Status colors (matching sd-forensic / PicoManager banner symbols)
 STATUS_OK = "#38D878"
@@ -141,6 +141,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "lbl_ppskin": "Tema PicoPlayer:",
         "ppskin_0": "0 - PlayStation (Clássico)",
         "ppskin_1": "1 - PSone (Claro)",
+        "lbl_snow": "Eventos Sazonais:",
+        "snow_0": "0 - Desligado",
+        "snow_1": "1 - Natal (Neve)",
+        "snow_2": "2 - Ano Novo (Fogos)",
         "chk_wp": "Usar Wallpaper customizado (background.raw)",
         "btn_save_cfg": "Salvar config.ini no SD",
         "btn_make_wp": "Criar Wallpaper (PNG/JPG)",
@@ -296,6 +300,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "lbl_ppskin": "PicoPlayer Theme:",
         "ppskin_0": "0 - PlayStation (Classic)",
         "ppskin_1": "1 - PSone (Light)",
+        "lbl_snow": "Seasonal Events:",
+        "snow_0": "0 - Off",
+        "snow_1": "1 - Christmas (Snow)",
+        "snow_2": "2 - New Year (Fireworks)",
         "chk_wp": "Use custom Wallpaper (background.raw)",
         "btn_save_cfg": "Save config.ini to SD",
         "btn_make_wp": "Create Wallpaper (PNG/JPG)",
@@ -851,12 +859,16 @@ class PicoManagerApp(tk.Tk):
         cb_btn_layout.grid(row=9, column=1, columnspan=2, sticky="w", padx=6)
         cb_btn_layout.bind("<<ComboboxSelected>>", self._on_btn_layout_selected)
 
-        self.save_target_var = tk.StringVar(value="config.ini no SD")
+        self._save_target_options = [
+            (0, "config.ini no SD"),
+            (1, "Memory Card (Slot 1)"),
+        ]
+        self.save_target_var = tk.StringVar(value=self._save_target_options[0][1])
         ttk.Label(left, text="Onde salvar:", style="Panel.TLabel").grid(row=10, column=0, sticky="w", pady=4)
         ttk.Combobox(
             left,
             textvariable=self.save_target_var,
-            values=["config.ini no SD", "Memory Card (Slot 1)"],
+            values=[n for _, n in self._save_target_options],
             width=24,
             state="readonly",
         ).grid(row=10, column=1, columnspan=2, sticky="w", padx=6)
@@ -893,11 +905,20 @@ class PicoManagerApp(tk.Tk):
         ttk.Label(left, text=self.t("lbl_ppskin"), style="Panel.TLabel").grid(row=13, column=0, sticky="w", pady=4)
         ttk.Combobox(left, textvariable=self.ppskin_var, values=[n for _, n in self._ppskin_options], width=24, state="readonly").grid(row=13, column=1, columnspan=2, sticky="w", padx=6)
 
+        self._snow_options = [
+            (0, self.t("snow_0")),
+            (1, self.t("snow_1")),
+            (2, self.t("snow_2")),
+        ]
+        self.snow_var = tk.StringVar()
+        ttk.Label(left, text=self.t("lbl_snow"), style="Panel.TLabel").grid(row=14, column=0, sticky="w", pady=4)
+        ttk.Combobox(left, textvariable=self.snow_var, values=[n for _, n in self._snow_options], width=24, state="readonly").grid(row=14, column=1, columnspan=2, sticky="w", padx=6)
+
         self.wp_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(left, text=self.t("chk_wp"), variable=self.wp_var).grid(row=14, column=0, columnspan=3, sticky="w", pady=(8, 4))
+        ttk.Checkbutton(left, text=self.t("chk_wp"), variable=self.wp_var).grid(row=15, column=0, columnspan=3, sticky="w", pady=(8, 4))
 
         act = ttk.Frame(left, style="Panel.TFrame")
-        act.grid(row=15, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        act.grid(row=16, column=0, columnspan=3, sticky="w", pady=(10, 0))
         ttk.Button(act, text=self.t("btn_save_cfg"), command=self._save_cfg).pack(side="left")
         ttk.Button(act, text=self.t("btn_make_wp"), command=self._convert_wallpaper).pack(side="left", padx=8)
 
@@ -1566,6 +1587,9 @@ class PicoManagerApp(tk.Tk):
         _, hx = colorchooser.askcolor(color=cur, title=f"Color ({key})")
         if hx:
             self.color_vars[key].set(hx.lstrip("#").upper())
+            self.cfg.theme = 3
+            if hasattr(self, "menu_theme_var"):
+                self.menu_theme_var.set("Personalizado")
             self._draw_preview()
 
     def _apply_preset(self, preset: dict) -> None:
@@ -1576,6 +1600,14 @@ class PicoManagerApp(tk.Tk):
 
     def _on_menu_theme_selected(self, _evt=None) -> None:
         theme = self.menu_theme_var.get()
+        theme_ids = {
+            "PlayStation": 0,
+            "PSone": 1,
+            "Midnight": 2,
+            "OLED": 2,
+            "Personalizado": 3,
+        }
+        self.cfg.theme = theme_ids.get(theme, 0)
         presets = {
             "PlayStation": PU20_PRESET,
             "PSone": {"filelist": "D8D8D8", "frame": "808080", "cursor": "505050", "text": "181818"},
@@ -1587,11 +1619,11 @@ class PicoManagerApp(tk.Tk):
 
     def _on_btn_layout_selected(self, _evt=None) -> None:
         if "Ásia" in self.btn_layout_var.get():
-            self.open_btn_var.set("O")
-            self.back_btn_var.set("X")
+            self.open_btn_var.set(BUTTON_OPTIONS[1][1])
+            self.back_btn_var.set(BUTTON_OPTIONS[0][1])
         else:
-            self.open_btn_var.set("X")
-            self.back_btn_var.set("O")
+            self.open_btn_var.set(BUTTON_OPTIONS[0][1])
+            self.back_btn_var.set(BUTTON_OPTIONS[1][1])
 
     def _toggle_custom_dat(self) -> None:
         if self.use_custom_dat_var.get():
@@ -1605,11 +1637,19 @@ class PicoManagerApp(tk.Tk):
             var.set(getattr(self.cfg, k))
         self.lang_var.set(next((n for i, n in LANGUAGES if i == self.cfg.lang), LANGUAGES[0][1]))
         self.style_var.set(self.t("style_1") if self.cfg.style == 1 else self.t("style_0"))
+        if hasattr(self, "menu_theme_var"):
+            theme_names = {0: "PlayStation", 1: "PSone", 2: "Midnight", 3: "Personalizado"}
+            self.menu_theme_var.set(theme_names.get(int(getattr(self.cfg, "theme", 0)), "PlayStation"))
         self.open_btn_var.set(next((n for i, n in BUTTON_OPTIONS if i == self.cfg.actopen), BUTTON_OPTIONS[0][1]))
         self.back_btn_var.set(next((n for i, n in BUTTON_OPTIONS if i == self.cfg.actback), BUTTON_OPTIONS[1][1]))
         if hasattr(self, "btn_layout_var"):
             self.btn_layout_var.set(
-                "Ásia (○ Abrir / × Voltar)" if self.cfg.actopen == "O" else "Ocidente (× Abrir / ○ Voltar)"
+                "Ásia (○ Abrir / × Voltar)" if int(self.cfg.actopen) == 13 else "Ocidente (× Abrir / ○ Voltar)"
+            )
+        if hasattr(self, "save_target_var") and hasattr(self, "_save_target_options"):
+            st_val = 1 if int(getattr(self.cfg, "save_target", 0)) == 1 else 0
+            self.save_target_var.set(
+                next((n for idx, n in self._save_target_options if idx == st_val), self._save_target_options[0][1])
             )
         ss_opts = list(self._ss_options)
         matched_ss = next((n for s, n in ss_opts if s == self.cfg.screensaver), None)
@@ -1625,6 +1665,10 @@ class PicoManagerApp(tk.Tk):
         self.autostart_var.set(next((n for s, n in self._as_options if s == as_val), self._as_options[0][1]))
         pp_val = getattr(self.cfg, "ppskin", 0)
         self.ppskin_var.set(next((s_lbl for idx, s_lbl in self._ppskin_options if idx == pp_val), self._ppskin_options[0][1]))
+        if hasattr(self, "snow_var") and hasattr(self, "_snow_options"):
+            sn_val = int(getattr(self.cfg, "snow", 1))
+            sn_val = 0 if sn_val < 0 else (2 if sn_val > 2 else sn_val)
+            self.snow_var.set(next((s_lbl for idx, s_lbl in self._snow_options if idx == sn_val), self._snow_options[1][1]))
         self.wp_var.set(bool(self.cfg.wallpaper))
         self._draw_preview()
 
@@ -1672,13 +1716,25 @@ class PicoManagerApp(tk.Tk):
         self.cfg.screensaver = next((s for s, n in ss_list if n == self.screensaver_var.get()), self.cfg.screensaver)
         self.cfg.autostart = next((s for s, n in self._as_options if n == self.autostart_var.get()), 0)
         self.cfg.ppskin = next((idx for idx, n in self._ppskin_options if n == self.ppskin_var.get()), 0)
+        if hasattr(self, "snow_var") and hasattr(self, "_snow_options"):
+            self.cfg.snow = next((idx for idx, n in self._snow_options if n == self.snow_var.get()), getattr(self.cfg, "snow", 1))
         self.cfg.wallpaper = 1 if self.wp_var.get() else 0
-        # PicoStation Release 2.4 hybrid-save keys (optional UI vars; preserve loaded values).
-        self.cfg.theme = getattr(self.cfg, "theme", 0)
+        # PicoStation Release 2.4+ keys (preserve latest= untouched and map theme/save_target to ints).
+        if hasattr(self, "menu_theme_var"):
+            theme_ids = {"PlayStation": 0, "PSone": 1, "Midnight": 2, "OLED": 2, "Personalizado": 3}
+            self.cfg.theme = theme_ids.get(self.menu_theme_var.get(), getattr(self.cfg, "theme", 0))
+        else:
+            self.cfg.theme = getattr(self.cfg, "theme", 0)
         self.cfg.opt_overclock = int(getattr(self, "opt_overclock_var", None).get()) if getattr(self, "opt_overclock_var", None) is not None else getattr(self.cfg, "opt_overclock", 1)
         self.cfg.opt_edc = int(getattr(self, "opt_edc_var", None).get()) if getattr(self, "opt_edc_var", None) is not None else getattr(self.cfg, "opt_edc", 1)
         self.cfg.opt_bootsector = int(getattr(self, "opt_bootsector_var", None).get()) if getattr(self, "opt_bootsector_var", None) is not None else getattr(self.cfg, "opt_bootsector", 1)
-        self.cfg.save_target = getattr(self, "save_target_var", None).get() if getattr(self, "save_target_var", None) is not None else getattr(self.cfg, "save_target", 0)
+        if hasattr(self, "save_target_var") and hasattr(self, "_save_target_options"):
+            self.cfg.save_target = next(
+                (idx for idx, n in self._save_target_options if n == self.save_target_var.get()),
+                int(getattr(self.cfg, "save_target", 0)),
+            )
+        else:
+            self.cfg.save_target = int(getattr(self.cfg, "save_target", 0))
         # rev is read + incremented inside save_config_ini; never reset it.
         try:
             p = save_config_ini(sd, self.cfg)

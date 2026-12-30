@@ -7,8 +7,8 @@ set(PROJECT_NAME "picostation-menu")
 project(
     ${PROJECT_NAME}
     LANGUAGES    C CXX ASM
-    VERSION      2.7.0
-    DESCRIPTION  "PicoMenu 2.7 (PU-20 Skin + PicoPlayer 2.4 Audio/STR Video + SoundScope + Pad Tester + Memory Card Manager + PT-BR + OWMC GameID)"
+    VERSION      2.8.0
+    DESCRIPTION  "PicoMenu 2.8 (PU-20 Skin + PicoPlayer 2.4 Audio/STR Video + SoundScope + Pad Tester + Memory Card Manager + Video Test 240p + SPU Audio Test + CD-ROM Benchmark + BIOS Dumper + MC Backup/Restore + Seasonal Events + Full 6-Lang i18n + OWMC GameID)"
 )
 
 include(ps1-bare-metal/cmake/setup.cmake)
@@ -48,6 +48,12 @@ add_executable(
     src/pm_settings.c
     src/pm_padtest.c
     src/pm_mcman.c
+    src/pm_vidtest.c
+    src/pm_sputest.c
+    src/pm_cdbench.c
+    src/pm_sdio.c
+    src/pm_biosdump.c
+    src/pm_mcbackup.c
     src/pm_memcard.c
     src/pm_memcard_core.c
     src/pm_crc32.c
@@ -70,6 +76,22 @@ target_link_libraries(${PROJECT_NAME} PRIVATE common)
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${PROJECT_SOURCE_DIR}/src"
     "${PROJECT_SOURCE_DIR}/src/picoplayer"
+)
+
+set_source_files_properties(
+    src/main.c
+    src/pm_settings.c
+    src/pm_padtest.c
+    src/pm_sysinfo.c
+    src/pm_cheats.c
+    src/pm_mcman.c
+    src/pm_vidtest.c
+    src/pm_sputest.c
+    src/pm_cdbench.c
+    src/pm_sdio.c
+    src/pm_biosdump.c
+    src/pm_mcbackup.c
+    PROPERTIES COMPILE_OPTIONS "-Os"
 )
 
 # Embed PM 8bpp Latin-1 13px font, 4bpp logo, cheat engine hook, and SPU VAG SFX

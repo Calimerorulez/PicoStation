@@ -24,7 +24,7 @@ typedef struct {
     const char *edcCorrection;
     const char *bootsectorFix;
     const char *cheatNotFound;
-    const char *cheatHelpFmt;    // "%c Play %c %s \x96 ON/OFF\n\x97/\x98 ON/OFF all"
+    const char *cheatHelpFmt;    // "%c Play   %c %s\n\x88 \x89 Toggle  \x97 \x98 All"
     const char *lidOpened;
     const char *lidSwapHint;
     const char *lidReloading;
@@ -40,15 +40,30 @@ typedef struct {
     const char *vuLeft;   /* r\xf3""tulos do VU do PicoPlayer (E/D em PT-BR) */
     const char *vuRight;
     const char *tools;
+    const char *settings;
     const char *mcManager;
     const char *padTester;
     const char *sysUpdater;
     const char *comingSoon;
     const char *mcPicoDefault;
     const char *mcMark;
+    const char *videoTest;
+    const char *spuTest;
+    const char *cdBench;
+    const char *biosDumper;
+    const char *seasonalEvents;
+    const char *seasonOff;
+    const char *seasonChristmas;
+    const char *seasonNewYear;
+    const char *modalConfirmFmt; // "%c Confirm   %c Back"
+    const char *readingDisc;
+    const char *videosCountFmt;  // "%d/%d  (%d videos)"
+    const char *autostartInFmt;  // "Autostart in %u s...%s"
+    const char *anyBtnCancel;
 } MenuStrings;
 
 extern const MenuStrings *g_lang;
 
 void pmLangSelect(int langId);
 int pmLangCurrent(void);
+int pmLangIndex6(void); // 0:PT-BR 1:EN 2:DE 3:ES 4:FR 5:IT

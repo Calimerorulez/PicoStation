@@ -12,6 +12,7 @@ O **PicoMenu** é o menu open-source embarcado dentro do firmware do PicoStation
 |---|---|
 | **↑ / ↓** | Move a seleção na lista (segurar ativa auto-repetição) |
 | **← / →** ou **L1 / R1** | Avança ou volta uma página inteira |
+| **L2 / R2** | Salto alfabético rápido para a letra anterior / próxima (exibe badge com a letra atual) |
 | **`✕` (ou botão `Abrir`)** | Abre uma pasta ou abre o menu de **Opções** do arquivo `.cue` selecionado |
 | **`○` (ou botão `Voltar`)** | Volta para a pasta anterior |
 | **`□` (Quadrado)** | Abre o **PicoPlayer** *(disponível na pasta raiz com cartão SD inserido)* |
@@ -36,31 +37,41 @@ Ao selecionar um arquivo `.cue`, o menu de opções oferece:
 
 ---
 
-## Hub `Ferramentas` (`SELECT` na tela principal — `PicoMenu 2.7`)
+## Hub `Ferramentas` (`SELECT` na tela principal — `PicoMenu 2.8`)
 
-O atalho **`SELECT`** na pasta raiz abre o modal centralizado **Ferramentas**, reunindo os utilitários nativos do PicoMenu:
+O atalho **`SELECT`** na pasta raiz abre o modal centralizado **Ferramentas**, reunindo todos os utilitários nativos do PicoMenu:
 
-1. **Gerenciador de Memory Cards (`pm_mcman.c`):**
-   - Visual baseado no gerenciador da BIOS do PS1, exibindo Slot 1 e Slot 2 com ícones, títulos, blocos ocupados/livres e **detecção automática de inserção/remoção (hot-plug)** — ao remover o cartão, o slot é limpo imediatamente.
+1. **Gerenciador de Memory Cards (`pm_mcman.c` + `pm_mcbackup.c`):**
+   - Visual baseado no gerenciador da BIOS do PS1 rodando a **`60 FPS`**, exibindo Slot 1 e Slot 2 com ícones, títulos, blocos ocupados/livres e **detecção automática de inserção/remoção (hot-plug)** — ao remover o cartão, o slot é limpo imediatamente.
    - **Cópia multi-bloco com realocação estilo BIOS:** encontra automaticamente `N` blocos livres no cartão de destino e remapeia a cadeia (`0x51`/`0x52`/`0x53` + checksum XOR), preservando os saves já presentes.
    - **Seleção múltipla (`□`) e Mover atômico:** marque vários saves com `□` para copiar/operar em lote; `←`/`→` alterna entre slots e `L1`/`R1` percorre a lista rapidamente.
+   - **Backup para o SD / Restaurar do SD / Apagar Backup:** integrados diretamente ao menu de ações do slot ativo, gravando e restaurando arquivos `.mcr` em `SD:/Dumps/MemoryCards/` com validação de integridade do diretório antes de escrever (gravação de dados primeiro, diretório por último).
    - **Formatação completa do Bloco 0:** grava o cabeçalho `'MC'`, entradas livres, *Broken Sector List* (frames `16..35`) e backup do cabeçalho (frame `63`).
    - **Montar jogo (`△`):** navega pelo cartão SD (com `[D] ..` para subir diretórios e setas simétricas de `5 px`) e envia o Game ID de qualquer `.cue` para emuladores de Memory Card (`OWMC`, `MemCard PRO`, `SD2PSX`). A primeira opção fixa no topo da lista (**Memory Card do PicoStation**) restaura `PICO-00001`.
-   - Suporte a **Protetor de Tela** e **modo neve**, além de contraste ajustado no tema **PSone**.
+   - Suporte a **Protetor de Tela** e **Eventos Sazonais**, tradução completa nos **6 idiomas** e contraste ajustado no tema **PSone**.
 
 2. **Diagnóstico de Controles (`pm_padtest.c`):**
    - Layout fiel à BIOS com leitura estabilizada no `SIO0` para **controles originais Sony** e adaptadores sem fio (8BitDo, BlueRetro).
    - Testa botões digitais (D-Pad, face, L1/L2/R1/R2, Start/Select, L3/R3), os dois analógicos (X/Y, mín./máx., drift), alternância Digital/Analógico e acionamento independente dos **dois motores de vibração** (inclusive em modo digital).
-   - Suporte a **Protetor de Tela** e **modo neve**.
+   - Suporte a **Protetor de Tela** e **Eventos Sazonais**.
 
-3. **Informações do Sistema (`pm_sysinfo.c`):** diagnóstico completo do PS1 (BIOS, data, modelo, CRC32, GPU, Mechacon, RAM/VRAM) e telemetria em tempo real do RP2040 (versão `2.8`, placa, overclock, SCEX, clock MHz, temperatura °C e uso do SD). Retorna com `○`.
+3. **Suíte de Vídeo `240p`/`256p` (`pm_vidtest.c`):**
+   - Padrões de calibração em tela cheia (grade/overscan, barras de cor/SMPTE, escala de cinza/PLUGE, checkerboard/nitidez, drop shadow/scroll), detecção automática de modo NTSC/PAL e legenda contextual exibindo todos os botões ativos.
 
-4. **Atualizador do Sistema (BOOTSEL):** coloca o RP2040 em modo bootloader USB (`RPI-RP2`) sem abrir o console.
+4. **Teste de Áudio SPU (`pm_sputest.c`):**
+   - 5 testes independentes (balanço L/R, tom senoidal, varredura sweep, ruído branco e ADSR com 8 vozes), indicador nítido do teste ativo, linha de descrição contextual e silenciamento limpo ao sair.
 
-5. **Créditos:** lista os créditos e licenças do projeto. Retorna com `○`.
+5. **Benchmark do CD-ROM (`pm_cdbench.c`):**
+   - Medição real de streaming contínuo `1×` e `2×`, tempos de seek curto/longo, checagem de integridade e bloco de referência calibrado em hardware real (`PU-8` e `PU-18`).
 
-### Próximos passos (Roadmap — Etapa 4A)
-No próximo ciclo de desenvolvimento serão adicionados novos utilitários de bancada diretamente no menu **Ferramentas**: suíte de calibração de vídeo `240p`, teste de áudio SPU, benchmark CD-ROM ↔ PicoStation e salto alfabético `L2`/`R2` na lista principal.
+6. **BIOS Dumper (`pm_biosdump.c`):**
+   - Faz o dump completo dos `512 KB` da BIOS do console diretamente para `SD:/Dumps/BIOS/`, exibindo versão, região e CRC32 (requer Firmware `2.9+`).
+
+7. **Informações do Sistema (`pm_sysinfo.c`):** diagnóstico completo do PS1 (BIOS, data, modelo, CRC32, GPU, Mechacon, RAM/VRAM) e telemetria em tempo real do RP2040 (versão `2.9`, placa, overclock, SCEX, clock MHz, temperatura °C e uso do SD), exibindo `Menu 2.8 / Player 2.4`. Retorna com `○`.
+
+8. **Atualizador do Sistema (BOOTSEL):** coloca o RP2040 em modo bootloader USB (`RPI-RP2`) sem abrir o console.
+
+9. **Créditos:** lista os créditos e licenças do projeto (`PicoStation 2.9`, `PicoMenu 2.8`, `PicoPlayer 2.4`). Retorna com `○`.
 
 ### Protetor de Tela Anti-Burn-in (DVD Bounce)
 Após o tempo configurado de inatividade no menu (padrão `60` segundos), o PicoMenu escurece a tela para preto puro (`RGB 0,0,0`) e anima o logotipo colorido do PlayStation quicando nas bordas. Qualquer botão do controle acorda o menu instantaneamente. O tempo pode ser ajustado ou desativado (`screensaver = 0`) no `config.ini` ou pelo **PicoManager**.
@@ -110,7 +121,8 @@ theme          = 0        ; 0 = PlayStation | 1 = PSone | 2 = Midnight/OLED | 3 
 opt_overclock  = 1        ; opção global padrão de Overclock (1 = ON, 0 = OFF)
 opt_edc        = 1        ; opção global padrão de Correção EDC
 opt_bootsector = 0        ; opção global padrão de Correção Bootsector (ON padrão em BIOS SCEI)
-snow           = 1        ; 1 = modo sazonal de Natal (neve + gorro no logo) | 0 = desligado
+snow           = 2        ; 0 = desligado | 1 = Natal (neve + gorro) | 2 = Ano Novo (fogos)
+latest         = 2.9      ; tag fora do CRC32: ativa o evento padrão 1x após update
 save_target    = 0        ; 0 = SD (config.ini) | 1 = Memory Card (Slot 1)
 ```
 
@@ -137,7 +149,7 @@ cp build/picostation-menu.bin ./picostation-menu.bin
 
 [← Firmware](PicoStation-Firmware.md) | [Índice da Wiki](README.md) | [Próximo: PicoPlayer & SoundScope →](PicoPlayer.md)
 
-## Tela de Configurações (`△`) & Save no Memory Card (`PicoMenu 2.7`)
+## Tela de Configurações (`△`) & Save no Memory Card (`PicoMenu 2.8`)
 
 - **Troca de cartão SD com o console ligado (tampa aberta + hot-swap):** é possível **abrir a tampa do console e trocar o cartão microSD com o PlayStation 1 ligado**, sem desligar o videogame. Ao abrir a tampa (`Pin::DOOR`), o firmware desmonta o cartão SD com segurança e o PicoMenu exibe o modal de tampa aberta; ao fechar, o SD é remontado automaticamente com retry progressivo e o menu aguarda o handshake sincronizado da nova listagem `"LST1"` antes de recarregar. Se o cartão for removido, o menu mostra a tela limpa `"Nenhum cartão SD."`, oculta e bloqueia o atalho `□ PicoPlayer` (o PicoPlayer também não abre sem SD, e seu navegador exibe o fallback em PT-BR com `"Nenhum cartão SD."` e instruções para inserir o cartão e fechar a tampa), atualiza a telemetria e desativa wallpaper até o cartão voltar.
 - **Interface em duas colunas (`config | valor`):** acessível diretamente pelo botão **`△`** na tela principal, com proteção contra saída acidental caso haja alterações não salvas e suporte integrado ao **Protetor de Tela** sobre a janela.
@@ -145,7 +157,7 @@ cp build/picostation-menu.bin ./picostation-menu.bin
 - **Opções disponíveis:**
   - **Tema:** `PlayStation` (anéis azuis PU-20), `PSone` (cinza bloqueado PM-41 com grade de quadrados e cursor contrastado), `Midnight/OLED` e `Personalizado`;
   - **Tema PicoPlayer:** `PlayStation` ou `PSone`;
-  - **Fazer nevar:** `Sim` (padrão, neve em duas camadas atrás das caixas + gorro de Papai Noel no logotipo `PicoStation`) ou `Não`;
+  - **Eventos sazonais:** `Desligado` (`snow=0`), `Natal` (`snow=1`, neve em duas camadas atrás das caixas + gorro de Papai Noel no logotipo `PicoStation`) ou `Ano Novo` (`snow=2`, fogos de artifício no fundo do menu). No primeiro boot após atualizar para a `2.9`, `Ano Novo` é ativado automaticamente uma única vez e gravado com `latest=2.9` (fora do CRC32); qualquer alteração manual feita depois é sempre preservada;
   - **Estilo da lista:** `Lista + Capa` ou `Apenas Lista`;
   - **Wallpaper:** exibido apenas quando `SD:/background.raw` existe;
   - **Protetor de Tela:** `Desligado (0)`, `30s`, `60s`, `120s`, `300s`;
@@ -156,6 +168,6 @@ cp build/picostation-menu.bin ./picostation-menu.bin
 - **Bloqueio de salvamento sem SD:** sem cartão SD, `Onde salvar` fica travado em `Memory Card (Slot 1)` (sem setas nem opção SD) e a gravação em `.ini` é recusada sem gravar, evitando o falso aviso de configurações salvas; sem Memory Card presente, é exibida a mensagem de erro correspondente.
 - **Saída limpa do PicoPlayer:** ao retornar de mídia ou vídeos do PicoPlayer, `PP_EXIT` limpa cache de setores e o carregador de diretórios valida páginas `"LST1"` contra duplicatas, evitando páginas repetidas ou falso estado de pasta vazia antes de montar títulos multi-trilha.
 - **Memory Card Virtual (`PICO-00001`) e Save físico (`BIPICO-00001`):** no boot, o PicoMenu envia `sendGameID("PICO-00001")` em menos de `2 ms` (deixando o canal montado em segundo plano em **PSXMemCard / SD2PSX / MemCard PRO / OWMC**). Quando **`Onde salvar`** está em **`SD (config.ini)`**, o boot pula leituras ao Memory Card para abrir instantaneamente; quando está em **`Memory Card (Slot 1)`** (ou quando o console é ligado **sem cartão SD**), o menu carrega e persiste tudo em um save PS1 válido de **1 bloco (`8 KB`, `PicoStation Config`)** com ícone Raspberry 16×16 colorido, título completo `Configurações do PicoStation` e verificação CRC32.
-- **Gravação atômica em `SD:/config.ini` (`EXTENDED_SAVE_CFG`):** ao salvar no SD, o firmware Core 1 grava em `config.tmp`, executa `f_sync()`, verifica e renomeia atomicamente para `config.ini` (com `rev` e `crc32` compatíveis com o **PicoManager 2.6**).
-- **Melhorias de Fast Boot, ISO9660 e pilha (`PicoMenu 2.7`):** o Fast Boot aguarda confirmação da parada do drive, limpa IRQs de CD-ROM, silencia SPU e zera timers antes de entregar o controle ao jogo; a leitura ISO9660 do diretório raiz percorre múltiplos setores (até 16) de forma case-insensitive e tolerante a espaços e `;1` (assim como `SYSTEM.CNF`); `_heapLimit` foi ajustado para `0x801F4000` (`48 KB` de proteção de pilha até `$sp`).
+- **Gravação atômica em `SD:/config.ini` (`EXTENDED_SAVE_CFG`):** ao salvar no SD, o firmware Core 1 grava em `config.tmp`, executa `f_sync()`, verifica e renomeia atomicamente para `config.ini` (com `rev`, `crc32`, `snow` e `latest` compatíveis com o **PicoManager 2.6.1**).
+- **Melhorias de Full Boot / Fast Boot, ISO9660 e pilha (`PicoMenu 2.7` / `2.8`):** o Fast Boot aguarda confirmação da parada do drive, limpa IRQs de CD-ROM, silencia SPU e zera timers antes de entregar o controle ao jogo; no **`PicoMenu 2.8`**, o Full Boot aguarda `INT3` + `INT2` de `CDROM_CMD_STOP` com timeout seguro antes de `PICO_EXT_HARD_RESET`, o fallback de soft reset silencia a SPU e zera os timers e a lista de exceções de overclock passou a verificar o caminho real do jogo; a leitura ISO9660 do diretório raiz percorre múltiplos setores (até 16) de forma case-insensitive e tolerante a espaços e `;1` (assim como `SYSTEM.CNF`); `_heapLimit` foi ajustado para `0x801F4000` (`48 KB` de proteção de pilha até `$sp`).
 - **Correções visuais:** wallpaper com desenho opaco e flush da faixa direita de textura + neve sem rastros/acúmulo de flocos, além do título de **Informações do Sistema** legível em branco no tema `PSone`.

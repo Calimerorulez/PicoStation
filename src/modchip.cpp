@@ -124,7 +124,7 @@ void __time_critical_func(picostation::ModChip::startString)(const int index, co
 void __time_critical_func(picostation::ModChip::endLicenseSequence)()
 {
     forceIdleLow();
-    m_modchipTimer = time_us_64();
+    m_modchipTimer = picostation::fastTimeUs64();
     DEBUG_PRINT("-SCEX\n");
 }
 
@@ -148,7 +148,7 @@ void __time_critical_func(picostation::ModChip::reset)()
     m_state = State::IDLE;
     m_hysteresis = 0;
     m_stringIndex = 0;
-    m_modchipTimer = time_us_64();
+    m_modchipTimer = picostation::fastTimeUs64();
     m_nextDeadlineUs = 0;
 }
 
@@ -169,7 +169,8 @@ void __time_critical_func(picostation::ModChip::sendLicenseString)(const int sec
     const bool soctDisabled = !mechCommand.getSoct();
     const bool gfsSet = mechCommand.getSens(SENS::GFS);
     const bool shouldActivateModchip = inWobbleGroove && gfsSet && soctDisabled && isDataDisc;
-    const uint64_t now = time_us_64();
+    // Direct timer register read in RAM avoids XIP/Flash veneer on every Core 1 loop tick.
+    const uint64_t now = picostation::fastTimeUs64();
     const uint32_t bitTimeUs = s_bitTimeUs;
 
     // Hardware-timed PIO1 state machine: all 44 bits of each SCEX string are

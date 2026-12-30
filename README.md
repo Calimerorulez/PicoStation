@@ -9,10 +9,10 @@ Emulador de drive óptico (ODE) 100% open-source para **PlayStation 1 (`PU-8` e 
 
 ## Componentes do ecossistema
 
-- **PicoStation (Firmware RP2040):** emula o barramento óptico do PlayStation 1 em tempo real usando os dois núcleos e PIOs do RP2040, com suporte a placas `PU-8` e `PU-18`, Overclock (`_OC`), regiões `SCEA`/`SCEE`/`SCEI`/`Generic`, jogos multi-trilha CDDA, LibCrypt, decodificação de áudio em tempo real, telemetria de hardware/SD, montagem reforçada do cartão SD com recuperação automática (`CMD12` em erro de `CMD18`, SPI `24 MHz`, retry físico em leitura), pilha segura no Core 1 e desmontagem/remontagem segura no hot-swap da tampa.
+- **PicoStation (Firmware RP2040):** emula o barramento óptico do PlayStation 1 em tempo real usando os dois núcleos e PIOs do RP2040, com suporte a placas `PU-8` e `PU-18`, Overclock (`_OC`), regiões `SCEA`/`SCEE`/`SCEI`/`Generic`, jogos multi-trilha CDDA, LibCrypt, decodificação de áudio em tempo real, telemetria de hardware/SD, montagem reforçada do cartão SD com recuperação automática (`CMD12` em erro de `CMD18`, SPI `24 MHz`, timeout seguro na escrita e `CTRL_SYNC`), **protocolo de transferência SDIO `2.9`** para gravação/leitura em `/Dumps/BIOS` e `/Dumps/MemoryCards` (ocultando `Dumps/` da raiz de jogos), **pilha de `4 KB` no Core 1**, **heap livre acima de `33 KB`**, **alarme de SubQ dedicado em RAM (`TIMER_IRQ_0`) e pulso `SCOR` estável de `5 µs`**, reinicialização limpa do I2S e do Full Boot, fechamento limpo dos arquivos de menu ao montar jogos e desmontagem/remontagem segura no hot-swap da tampa.
   [Documentação completa do Firmware →](docs/PicoStation-Firmware.md)
 
-- **PicoMenu (Menu embarcado PS1):** interface open-source carregada diretamente no PlayStation 1 para navegar pelas pastas do cartão microSD, exibir capas `.cov`, usar `Fast Boot` ou `Full Boot`, configurar `Overclock` / `EDC` / `Bootsector`, aplicar cheats GameShark (`.cht`), enviar GameID para Memory Cards virtuais (`OpenWirelessMC`, `MemCard PRO`, `SD2PSX`), acessar o hub **Ferramentas (`SELECT`)** com **Gerenciador de Memory Cards** (estilo BIOS, hot-plug automático, cópia realocada e montagem dinâmica por Game ID do SD), **Diagnóstico de Controles** (controles originais e adaptadores BT, analógicos e vibração), **Informações do Sistema** (BIOS/CRC32, GPU, Mechacon e telemetria do RP2040), **Atualizador do Sistema (BOOTSEL)** e **Créditos**, além de **protetor de tela anti-burn-in**, modo neve sazonal e atalho para o **PicoPlayer**.
+- **PicoMenu (Menu embarcado PS1):** interface open-source carregada diretamente no PlayStation 1 para navegar pelas pastas do cartão microSD (com **salto alfabético `L2`/`R2`**), exibir capas `.cov`, usar `Fast Boot` ou `Full Boot`, configurar `Overclock` / `EDC` / `Bootsector`, aplicar cheats GameShark (`.cht`), enviar GameID para Memory Cards virtuais (`OpenWirelessMC`, `MemCard PRO`, `SD2PSX`), acessar o hub **Ferramentas (`SELECT`)** com **Gerenciador de Memory Cards** (estilo BIOS a `60 FPS`, hot-plug, cópia realocada, Backup/Restaurar/Apagar no SD e montagem dinâmica por Game ID), **Diagnóstico de Controles**, **Suíte de Vídeo `240p`/`256p`** (com detecção automática NTSC/PAL), **Teste de Áudio SPU**, **Benchmark do CD-ROM**, **BIOS Dumper**, **Informações do Sistema**, **Atualizador do Sistema (BOOTSEL)** e **Créditos**, além de **tradução completa nos 6 idiomas**, **Eventos Sazonais** (`Desligado`, `Natal` com neve e `Ano Novo` com fogos de artifício — com ativação automática única via `latest=2.9`), **protetor de tela anti-burn-in** e atalho para o **PicoPlayer**.
   [Documentação completa do PicoMenu →](docs/PicoMenu.md)
 
 - **PicoPlayer (Player de Áudio, Vídeo FMV/MDEC & SoundScope):** player nativo para o PS1 em **`640×480i`** com temas **PlayStation** (escuro PU-20) e **PSone** (claro PM-41), capaz de reproduzir arquivos `.mp3` (CBR/VBR até 320 kbps) e `.wav` diretamente de `SD:/PicoPlayer/` com metadados ID3, capas de álbum e o **SoundScope** com **24 visualizadores gráficos** (`320×240p` NTSC / `320×256p` PAL em double-buffer disjunto, fiéis à BIOS e sem tearing), além de reproduzir **vídeos FMV/MDEC em hardware** (STR/BS v1–v3, SMJ, Polyphony IKI com GT-ZIP LZSS, containers `.HOG`, Raw-Disc scanner, áudio XA-ADPCM e AKAO SPU-ADPCM 44.1 kHz Estéreo) em PiP ou Tela Cheia, com troca estável de vídeos e interrupção segura ao abrir a tampa do console.
@@ -44,6 +44,7 @@ Este repositório é um fork open-source construído sobre o trabalho de referê
 - **Origem:** [paulocode/picostation](https://github.com/paulocode/picostation) (criador original do PicoStation)
 - **Base de firmware e menu:** [megavolt85/PicoStation](https://github.com/megavolt85/PicoStation) e [megavolt85/picostation-menu](https://github.com/megavolt85/picostation-menu)
 - **Ecossistema open-source:** `ps1-bare-metal` (spicyjpeg), `FatFS`, `cueparser` e `libhelix-mp3`
+- **Testes no PC:** [VirtualPicoStation](https://github.com/Schickacka/VirtualPicoStation) (emulador HLE do protocolo ODE integrado ao PCSX-Redux para testes no Windows)
 
 O objetivo deste fork é manter **100% do código-fonte aberto** (firmware RP2040, menu PS1 em MIPS, player de áudio e utilitário desktop), com foco em estabilidade em hardware real, compatibilidade com jogos multi-trilha CDDA, BIOS de todas as regiões (`SCEA`/`SCEE`/`SCEI`), acessórios modernos (`OpenWirelessMC`, `MemCard PRO`, `SD2PSX`, `BlueRetro`) e suporte a `PU-8` e `PU-18`.
 
@@ -66,7 +67,7 @@ A estabilidade de qualquer ODE no PS1 depende muito da qualidade da instalação
 
 ### Cartão microSD
 - **Use cartões originais de boa procedência** (ex.: SanDisk Ultra/Extreme, Samsung EVO/PRO, Kingston Canvas Select/Go!). Cartões genéricos ou falsificados costumam ter picos altos de latência aleatória, causando travamentos em FMVs, áudio picotado ou falha ao montar jogos multi-trilha.
-- **Formato recomendado:** **MBR (DOS) + alinhamento em `4 MiB` + `exFAT` (padrão) ou `FAT32`** com cluster de **`32 KB`** (ou `64 KB` em cartões ≥ 128 GB). O próprio **PicoManager 2.6** traz o botão **Formatar SD** para preparar o cartão automaticamente nesse padrão (em **exFAT** por padrão, com opção **FAT32**).
+- **Formato recomendado:** **MBR (DOS) + alinhamento em `4 MiB` + `exFAT` (padrão) ou `FAT32`** com cluster de **`32 KB`** (ou `64 KB` em cartões ≥ 128 GB). O próprio **PicoManager 2.6.1** traz o botão **Formatar SD** para preparar o cartão automaticamente nesse padrão (em **exFAT** por padrão, com opção **FAT32**).
 - **Evite fragmentação excessiva:** ao copiar muitos jogos de uma vez (especialmente jogos com dezenas de `.bin` CDDA), copiar para um cartão recém-formatado melhora o tempo de busca.
 
 ### Soldagem, fiação e elétrica (`PU-8` e `PU-18`)
@@ -103,6 +104,28 @@ Para instruções detalhadas de instalação, estrutura do cartão microSD e com
 - **Licença:** Apache License 2.0 ([LICENSE](LICENSE)).
 
 ---
+
+## Novidades da Release 2.9 (`PicoStation 2.9` / `PicoMenu 2.8` / `PicoPlayer 2.4` / `PicoManager 2.6.1`)
+
+> Consulte o histórico completo em [**CHANGELOG.md**](CHANGELOG.md).
+
+- **Hub Ferramentas completo (Etapa 4A + 4B) — 100% nativo no PS1:**
+  - **Suíte de Vídeo `240p`/`256p`:** padrões essenciais de calibração (grade/overscan, barras de cor/SMPTE, escala de cinza/PLUGE, checkerboard/nitidez, drop shadow/scroll) com detecção automática NTSC/PAL e legenda contextual clara de todos os botões ativos.
+  - **Teste de Áudio SPU:** 5 testes independentes (balanço L/R, tom senoidal, varredura sweep, ruído branco e ADSR com 8 vozes), indicador nítido de teste ativo e silenciamento limpo ao sair.
+  - **Benchmark do CD-ROM:** leitura sequencial sustentada `1×` e `2×`, tempos de seek curto/longo, checagem de integridade e bloco de referência calibrado em hardware real (`PU-8` e `PU-18`).
+  - **BIOS Dumper:** dump completo dos `512 KB` da BIOS do console diretamente para `SD:/Dumps/BIOS/` com exibição de versão, região e CRC32.
+  - **Backup / Restaurar / Apagar Memory Card no SD:** integrado diretamente ao **Gerenciador de Memory Cards (`60 FPS`)**, gravando e restaurando `.mcr` em `SD:/Dumps/MemoryCards/` com validação de integridade do diretório antes de escrever.
+- **Eventos Sazonais + `latest=2.9` + 6 idiomas completos:**
+  - A opção de neve evoluiu para **Eventos sazonais** (`Desligado`, `Natal` com neve e gorro no logo, e `Ano Novo` com fogos de artifício no fundo do menu), reutilizando `snow=0|1|2` no `config.ini` e ativando `Ano Novo` automaticamente uma única vez após atualizar para a `2.9` (`latest=2.9` fora do CRC32).
+  - Traduções completas em **PT-BR, EN, DE, ES, FR e IT** (Configurações, Gerenciador de MC, Backup/Restaurar, Vídeo `240p`, Benchmark CD-ROM e Cheats), glifos de controle padronizados em todo o menu e rodapés destrutivos unificados.
+- **Navegação `L2`/`R2`, estabilidade de capas/pastas, Full Boot e streaming FMV:**
+  - Salto alfabético `L2`/`R2` na lista de jogos com indicador de letra visível mesmo segurando o botão.
+  - Prioridade da troca de pasta sobre a pré-busca de capas após abrir/fechar a tampa, espera pela confirmação (`INT3` + `INT2`) de parada do CD-ROM no Full Boot, silenciamento de SPU/timers no fallback e correção da lista de exceções de overclock sobre o caminho real do jogo.
+- **Firmware PicoStation `2.9` (RP2040):**
+  - Protocolo **SDIO `2.9`** para BIOS Dumper e Backup/Restore de Memory Card, filtro fixo de `Dumps` na raiz do SD, proteção de escrita SD com timeout seguro, exclusão mútua entre SDIO e cache de assets, **pilha de `4 KB` no Core 1**, **heap livre acima de `33 KB`** e remoção de tabelas de *unwind* desnecessárias.
+  - **Estabilidade em hardware real:** alarme de SubQ dedicado em RAM (`TIMER_IRQ_0`), pulso `SCOR` estável de `5 µs`, rotinas de controle/sled com temporização rápida em RAM, reinicialização limpa do Full Boot e do barramento I2S (com ordem segura dos PWMs e timeouts finitos) e fechamento limpo dos arquivos de menu ao montar imagens de disco.
+- **PicoPlayer `2.4`:** mantido sem alterações (100% validado).
+- **PicoManager `2.6.1`:** seletor visual de **Eventos Sazonais (`0/1/2`)**, preservação de `latest=2.9` fora do CRC32, exclusão da pasta `Dumps/` nos scanners de jogos e imagens, e correções na aba Configurações (`Onde salvar`, layout de botões `Ocidente`/`Ásia` e sincronia do seletor de Tema).
 
 ## Novidades da Release 2.8 (`PicoStation 2.8` / `PicoMenu 2.7` / `PicoPlayer 2.4` / `PicoManager 2.6`)
 

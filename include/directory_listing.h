@@ -9,6 +9,7 @@ class DirectoryListing {
     
 	static void init();
 	static void unmount();
+	static void closeMenuAssets(void);
 	static bool remount(bool checkQuiesce = true);
 	static bool isSdPresent();
 	static void markSdReadError(bool err);
@@ -36,6 +37,10 @@ class DirectoryListing {
     static bool loadLastGamePath(char *outPath, size_t cap, uint8_t *outMode = nullptr, uint8_t *outCheatMask16 = nullptr);
     static void openLastGame(void);
     static uint16_t *readLastGame(void);
+    static void execSdio(uint16_t cmdArg);
+    static uint16_t *readSdioStatus(void);
+    static uint16_t *readSdioData(void);
+    static void closeSdioIfOpen(void);
   private:
 	static void combinePaths(const char* filePath1, const char* filePath2, char* newPath);
 	static bool getDirectoryEntry(const uint32_t index, char* filePath);

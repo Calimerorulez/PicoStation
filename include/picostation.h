@@ -1,4 +1,7 @@
+#pragma once
+
 #include "hardware/pwm.h"
+#include "hardware/timer.h"
 #include "pico/multicore.h"
 #include "pseudo_atomics.h"
 
@@ -33,7 +36,8 @@ enum class FileListingStates {
     PP_MOUNT_SD,
     PP_EXIT,
     PP_GET_ART,
-    SD_REMOUNT
+    SD_REMOUNT,
+    SDIO_EXEC
 };
 
 enum class MenuDataKind {
@@ -46,7 +50,8 @@ enum class MenuDataKind {
     SYSINFO,
     LASTGAME,
     PP_META,
-    PP_ART
+    PP_ART,
+    SDIO
 };
 
 extern pseudoatomic<FileListingStates> g_fileListingState;
@@ -60,6 +65,18 @@ extern pseudoatomic<MenuDataKind> g_readyDataKind;
 void initFileCmdLock();
 uint32_t lockFileCmd();
 void unlockFileCmd(uint32_t savedIrq);
+
+static inline uint64_t fastTimeUs64() {
+    uint32_t hi = timer_hw->timerawh;
+    uint32_t lo;
+    do {
+        lo = timer_hw->timerawl;
+        const uint32_t next_hi = timer_hw->timerawh;
+        if (hi == next_hi) break;
+        hi = next_hi;
+    } while (true);
+    return (static_cast<uint64_t>(hi) << 32) | lo;
+}
 
 struct PWMSettings {
     const unsigned int gpio;
@@ -81,6 +98,14 @@ extern volatile bool g_savingCfg;
 extern uint8_t g_lastCheatMask[16];
 extern volatile uint32_t g_lastCheatMaskPos;
 extern volatile bool g_settingLastCheats;
+extern volatile uint8_t (&g_sdioBuf)[2048];
+extern volatile uint32_t g_sdioBufLen;
+extern volatile uint16_t g_sdioLastWord;
+extern volatile bool g_sdioAcceptData;
+extern volatile bool g_sdioBusy;
+extern volatile bool g_sdioInExec;
+extern volatile bool g_assetCacheDirty;
+extern volatile bool g_assetLoading;
 
 extern unsigned int g_soctOffset;
 extern unsigned int g_subqOffset;
@@ -99,6 +124,7 @@ void initHW();
 void updatePlaybackSpeed();
 void setOverclock(bool enable);
 void cancelSubqAlarm();
+void resetI2sDataSm();
 void requestHardReset();
 void reset(uint8_t resetMode = 1);
 }  // namespace picostation

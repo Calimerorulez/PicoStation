@@ -1,5 +1,6 @@
 #include "pm_padtest.h"
 #include "pm_config.h"
+#include "pm_lang.h"
 #include "pm_settings.h"
 #include "pm_ui.h"
 #include "pp_skin.h"
@@ -85,8 +86,8 @@ static void ptBackground(DMAChain *chain) {
             pu20DrawShellBackground(chain, 320, 240, s_ptFrame);
             break;
     }
-    if (g_cfg.snow && !ptIsSlim()) {
-        pmDrawMenuSnow(chain, s_ptFrame);
+    if (g_cfg.snow == PM_SEASON_NEWYEAR || (g_cfg.snow == PM_SEASON_CHRISTMAS && !ptIsSlim())) {
+        pmDrawSeasonalBg(chain, s_ptFrame);
     }
 }
 
@@ -221,13 +222,98 @@ static void drawAnalogBox(DMAChain *chain, int bx, int by,
     ptSolid(chain, px - 1, py - 1, 3, 3, dot);
 }
 
+typedef struct {
+    const char *title;
+    const char *disconnected;
+    const char *noPad;
+    const char *mouseL;
+    const char *mouseR;
+    const char *leftStick;
+    const char *rightStick;
+    const char *analog;
+    const char *analogShort;
+    const char *portFmt;
+    const char *smallLbl;
+    const char *smallShort;
+    const char *largeLbl;
+    const char *largeShort;
+    const char *freeFmt;
+    const char *reset;
+    const char *activateFmt;
+    const char *backFmt;
+    const char *motorsAct;
+    const char *motorsShort;
+    const char *holdExit;
+} PadTestStrings;
+
+static const PadTestStrings s_ptUi[6] = {
+    /* 0: PT-BR */
+    {
+        "CONTROLES", "Desconectado", "Sem controle", "Esq", "Dir",
+        "Esquerdo", "Direito", "Anal\xf3""gico", "Anal\xf3""g", "Porta %d",
+        "Pequeno", "Peq", "Grande", "Gde",
+        "Livre | Porta %d | Pequeno:%s  Grande:%u",
+        "Zerar", "%c Ativar", "%c Voltar",
+        "\x8d+\x8e Motores/A\xe7\xf5""es", "\x8d+\x8e Motores", "Segure \x8c+\x96 Sair"
+    },
+    /* 1: EN */
+    {
+        "CONTROLS", "Disconnected", "No controller", "L", "R",
+        "Left", "Right", "Analog", "Analog", "Port %d",
+        "Small", "Sml", "Large", "Lrg",
+        "Free | Port %d | Small:%s  Large:%u",
+        "Reset", "%c Toggle", "%c Back",
+        "\x8d+\x8e Motors/Actions", "\x8d+\x8e Motors", "Hold \x8c+\x96 Exit"
+    },
+    /* 2: DE */
+    {
+        "CONTROLLER", "Getrennt", "Kein Controller", "L", "R",
+        "Links", "Rechts", "Analog", "Analog", "Port %d",
+        "Klein", "Kln", "Gro\xdf""", "Gr.",
+        "Frei | Port %d | Klein:%s  Gro\xdf"":%u",
+        "Reset", "%c Aktiv.", "%c Zur\xfc""ck",
+        "\x8d+\x8e Motoren/Aktion", "\x8d+\x8e Motoren", "Halte \x8c+\x96 Ende"
+    },
+    /* 3: ES */
+    {
+        "MANDOS", "Desconectado", "Sin mando", "Izq", "Der",
+        "Izquierdo", "Derecho", "Anal\xf3""gico", "Anal\xf3""g", "Puerto %d",
+        "Peque\xf1""o", "Peq", "Grande", "Gde",
+        "Libre | Puerto %d | Peq:%s  Gde:%u",
+        "Cero", "%c Activar", "%c Volver",
+        "\x8d+\x8e Motores/Acci\xf3""n", "\x8d+\x8e Motores", "Mant\xe9""n \x8c+\x96 Salir"
+    },
+    /* 4: FR */
+    {
+        "MANETTES", "D\xe9""connect\xe9""", "Sans manette", "G", "D",
+        "Gauche", "Droite", "Analog.", "Analog", "Port %d",
+        "Petit", "Pet", "Grand", "Grd",
+        "Libre | Port %d | Petit:%s  Grand:%u",
+        "RAZ", "%c Activer", "%c Retour",
+        "\x8d+\x8e Moteurs/Action", "\x8d+\x8e Moteurs", "Maint. \x8c+\x96 Quitter"
+    },
+    /* 5: IT */
+    {
+        "CONTROLLER", "Scollegato", "Nessun pad", "Sin", "Des",
+        "Sinistro", "Destro", "Analogico", "Analog", "Porta %d",
+        "Piccolo", "Pic", "Grande", "Grd",
+        "Libero | Porta %d | Pic:%s  Grd:%u",
+        "Reset", "%c Attiva", "%c Indietro",
+        "\x8d+\x8e Motori/Azioni", "\x8d+\x8e Motori", "Tieni \x8c+\x96 Esci"
+    }
+};
+
+static const PadTestStrings *ptLang(void) {
+    return &s_ptUi[pmLangIndex6()];
+}
+
 static void drawMouse(DMAChain *chain, const TextureInfo *font,
                       const PadRawState *st) {
     ptPanel(chain, 106, 36, 108, 60, false);
     bool lb = (st->buttons & BUTTON_MASK_X) != 0;
     bool rb = (st->buttons & BUTTON_MASK_CIRCLE) != 0;
-    drawButton(chain, font, 112, 41, 44, 16, "Esq", lb);
-    drawButton(chain, font, 164, 41, 44, 16, "Dir", rb);
+    drawButton(chain, font, 112, 41, 44, 16, ptLang()->mouseL, lb);
+    drawButton(chain, font, 164, 41, 44, 16, ptLang()->mouseR, rb);
     char buf[40];
     snprintf(buf, sizeof(buf), "dX:%d  dY:%d", (int)st->mouseDx, (int)st->mouseDy);
     ptText(chain, font, 114, 72, buf, 210, false);
@@ -281,7 +367,7 @@ static void drawControllerDiagram(DMAChain *chain, const TextureInfo *font,
     } else {
         ptBevelButton(chain, 122, 38, 76, 14, false, false);
     }
-    const char *modeLbl = analog ? "Anal\xf3""gico" : "Digital";
+    const char *modeLbl = analog ? ptLang()->analog : "Digital";
     int mw = pmMeasureString(modeLbl);
     ptText(chain, font, 122 + (76 - mw) / 2, 39, modeLbl, 196, analog);
 
@@ -313,8 +399,9 @@ static const char *devTypeLabel(uint8_t devType, uint8_t idByte, char *buf, size
 
 static void drawHeader(DMAChain *chain, const TextureInfo *font,
                        const PadRawState *st, bool connected) {
+    const PadTestStrings *ui = ptLang();
     ptTitleBox(chain, 8, 4, 84, 20);
-    ptText(chain, font, 8 + (84 - pmMeasureString("CONTROLES")) / 2, 7, "CONTROLES", 90, false);
+    ptText(chain, font, 8 + (84 - pmMeasureString(ui->title)) / 2, 7, ui->title, 90, false);
 
     ptBevelButton(chain, 96, 5, 26, 18, false, s_activePort == 0);
     ptText(chain, font, 102, 7, "P1", 120, s_activePort == 0);
@@ -324,12 +411,13 @@ static void drawHeader(DMAChain *chain, const TextureInfo *font,
     ptPanel(chain, 155, 4, 157, 20, false);
     char buf[24];
     const char *lbl = connected ? devTypeLabel(st->devType, st->idByte, buf, sizeof(buf))
-                                : "Desconectado";
+                                : ui->disconnected;
     ptText(chain, font, 162, 7, lbl, 308, false);
 }
 
 static void drawBody(DMAChain *chain, const TextureInfo *font,
                      const PadRawState *st, bool connected) {
+    const PadTestStrings *ui = ptLang();
     ptPanel(chain, 8, 26, 304, 140, false);
 
     if (connected && st->devType == 0x1) {
@@ -337,7 +425,7 @@ static void drawBody(DMAChain *chain, const TextureInfo *font,
     } else if (connected) {
         drawControllerDiagram(chain, font, st);
     } else {
-        const char *msg = "Sem controle";
+        const char *msg = ui->noPad;
         int mw = pmMeasureString(msg);
         ptText(chain, font, 160 - mw / 2, 60, msg, 304, false);
     }
@@ -351,8 +439,8 @@ static void drawBody(DMAChain *chain, const TextureInfo *font,
     uint8_t rx = analog ? st->rx : 128;
     uint8_t ry = analog ? st->ry : 128;
 
-    ptText(chain, font, 18, 106, "Esquerdo", 110, false);
-    ptText(chain, font, 172, 106, "Direito", 264, false);
+    ptText(chain, font, 18, 106, ui->leftStick, 110, false);
+    ptText(chain, font, 172, 106, ui->rightStick, 264, false);
 
     drawAnalogBox(chain, 18, 120, lx, ly, analog);
     drawAnalogBox(chain, 172, 120, rx, ry, analog);
@@ -381,11 +469,12 @@ static void drawBody(DMAChain *chain, const TextureInfo *font,
 
 static void drawActionPanel(DMAChain *chain, const TextureInfo *font,
                             bool connected) {
+    const PadTestStrings *ui = ptLang();
     ptPanel(chain, 8, 168, 304, 30, s_panelFocus);
 
     if (!s_panelFocus) {
         char buf[80];
-        snprintf(buf, sizeof(buf), "Livre | Porta %d | Pequeno:%s  Grande:%u",
+        snprintf(buf, sizeof(buf), ui->freeFmt,
                  s_activePort + 1,
                  s_motorSmall[s_activePort] ? "ON" : "OFF",
                  (unsigned)s_motorLarge[s_activePort]);
@@ -398,11 +487,11 @@ static void drawActionPanel(DMAChain *chain, const TextureInfo *font,
 
     char items[5][20];
     bool analog = connected && isAnalogDev(s_cur.devType);
-    snprintf(items[0], sizeof(items[0]), "Porta %d", s_activePort + 1);
-    snprintf(items[1], sizeof(items[1]), "%s", analog ? "Anal\xf3""gico" : "Digital");
-    snprintf(items[2], sizeof(items[2]), "Pequeno:%s", s_motorSmall[s_activePort] ? "ON" : "OFF");
-    snprintf(items[3], sizeof(items[3]), "Grande:%u", (unsigned)s_motorLarge[s_activePort]);
-    snprintf(items[4], sizeof(items[4]), "Zerar");
+    snprintf(items[0], sizeof(items[0]), ui->portFmt, s_activePort + 1);
+    snprintf(items[1], sizeof(items[1]), "%s", analog ? ui->analog : "Digital");
+    snprintf(items[2], sizeof(items[2]), "%s:%s", ui->smallLbl, s_motorSmall[s_activePort] ? "ON" : "OFF");
+    snprintf(items[3], sizeof(items[3]), "%s:%u", ui->largeLbl, (unsigned)s_motorLarge[s_activePort]);
+    snprintf(items[4], sizeof(items[4]), "%s", ui->reset);
 
     int widths[5];
     int totalW = 0;
@@ -413,9 +502,9 @@ static void drawActionPanel(DMAChain *chain, const TextureInfo *font,
     int gap = 2;
     if (totalW + 8 > 300) {
         snprintf(items[0], sizeof(items[0]), "P%d", s_activePort + 1);
-        snprintf(items[1], sizeof(items[1]), "%s", analog ? "Anal\xf3""g" : "Digital");
-        snprintf(items[2], sizeof(items[2]), "Peq:%s", s_motorSmall[s_activePort] ? "ON" : "OFF");
-        snprintf(items[3], sizeof(items[3]), "Gde:%u", (unsigned)s_motorLarge[s_activePort]);
+        snprintf(items[1], sizeof(items[1]), "%s", analog ? ui->analogShort : "Digital");
+        snprintf(items[2], sizeof(items[2]), "%s:%s", ui->smallShort, s_motorSmall[s_activePort] ? "ON" : "OFF");
+        snprintf(items[3], sizeof(items[3]), "%s:%u", ui->largeShort, (unsigned)s_motorLarge[s_activePort]);
         totalW = 0;
         for (int i = 0; i < 5; i++) {
             widths[i] = pmMeasureString(items[i]) + 6;
@@ -481,10 +570,11 @@ static void drawFooter(DMAChain *chain, const TextureInfo *font,
             ptSolid(chain, 10, 217, fillW, 6, kWarnBg);
         }
     } else if (s_panelFocus) {
+        const PadTestStrings *ui = ptLang();
         char actBuf[24];
         char backBuf[24];
-        snprintf(actBuf, sizeof(actBuf), "%c Ativar", (char)g_cfg.openGlyph);
-        snprintf(backBuf, sizeof(backBuf), "%c Voltar", (char)g_cfg.backGlyph);
+        snprintf(actBuf, sizeof(actBuf), ui->activateFmt, (char)g_cfg.openGlyph);
+        snprintf(backBuf, sizeof(backBuf), ui->backFmt, (char)g_cfg.backGlyph);
         const char *items[3] = { "\x88 \x89 Item", actBuf, backBuf };
         int widths[3];
         int totalW = 0;
@@ -500,12 +590,13 @@ static void drawFooter(DMAChain *chain, const TextureInfo *font,
             curX += widths[i] + gap;
         }
     } else {
-        const char *left = "\x8d+\x8e Motores/A\xe7\xf5""es";
-        const char *right = "Segure \x8c+\x96 Sair";
+        const PadTestStrings *ui = ptLang();
+        const char *left = ui->motorsAct;
+        const char *right = ui->holdExit;
         int wL = pmMeasureString(left);
         int wR = pmMeasureString(right);
         if (wL + wR > 304) {
-            left = "\x8d+\x8e Motores";
+            left = ui->motorsShort;
             wL = pmMeasureString(left);
         }
         int span = (320 - 12) - (wL + wR);
@@ -720,8 +811,8 @@ bool pmPadTestDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
         drawBody(chain, font, &s_cur, s_curValid);
         drawActionPanel(chain, font, s_curValid);
         drawFooter(chain, font, &s_cur, s_curValid);
-        if (g_cfg.snow && ptIsSlim()) {
-            pmDrawMenuSnow(chain, s_ptFrame);
+        if (g_cfg.snow == PM_SEASON_CHRISTMAS && ptIsSlim()) {
+            pmDrawSeasonalBg(chain, s_ptFrame);
         }
         return true;
     }
@@ -824,8 +915,8 @@ bool pmPadTestDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     drawBody(chain, font, &s_cur, s_curValid);
     drawActionPanel(chain, font, s_curValid);
     drawFooter(chain, font, &s_cur, s_curValid);
-    if (g_cfg.snow && ptIsSlim()) {
-        pmDrawMenuSnow(chain, s_ptFrame);
+    if (g_cfg.snow == PM_SEASON_CHRISTMAS && ptIsSlim()) {
+        pmDrawSeasonalBg(chain, s_ptFrame);
     }
 
     if (!switched) {

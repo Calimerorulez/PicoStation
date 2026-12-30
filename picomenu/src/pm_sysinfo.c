@@ -12,8 +12,8 @@
 #include "pm_proto.h"
 #include "pm_ui.h"
 
-#define PICOSTATION_VER_SHORT "2.8"
-#define PICOMENU_VER_SHORT    "2.7"
+#define PICOSTATION_VER_SHORT "2.9"
+#define PICOMENU_VER_SHORT    "2.8"
 #define PICOPLAYER_VER_SHORT  "2.4"
 
 typedef struct __attribute__((packed)) {
@@ -238,6 +238,24 @@ static void formatSizeMB(uint32_t mb, char *out, size_t outSize) {
     }
 }
 
+typedef struct {
+    const char *regionLbl;
+    const char *videoLbl;
+    const char *profileLbl;
+    const char *subqOn;
+    const char *subqStd;
+    const char *noTelemetry;
+} SysInfoUiStrings;
+
+static const SysInfoUiStrings s_siUi[6] = {
+    /* 0: PT-BR */ { "Regi\xe3""o", "V\xed""deo", "Perfil", "Ativo", "Padr\xe3""o", "Telemetria RP2040: Indispon\xed""vel (Emulador)" },
+    /* 1: EN    */ { "Region", "Video", "Profile", "Active", "Default", "RP2040 Telemetry: Unavailable (Emulator)" },
+    /* 2: DE    */ { "Region", "Video", "Profil", "Aktiv", "Standard", "RP2040-Telemetrie: Nicht verf. (Emulator)" },
+    /* 3: ES    */ { "Regi\xf3""n", "V\xed""deo", "Perfil", "Activo", "Est\xe1""ndar", "Telemetr\xed""a RP2040: No disp. (Emulador)" },
+    /* 4: FR    */ { "R\xe9""gion", "Vid\xe9""o", "Profil", "Actif", "D\xe9""faut", "T\xe9""l\xe9""m\xe9""trie RP2040: Indisp. (\xc9""mulateur)" },
+    /* 5: IT    */ { "Regione", "Video", "Profilo", "Attivo", "Predef.", "Telemetria RP2040: Non disp. (Emulatore)" },
+};
+
 void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInfo *logoTex) {
     /* Strict 2-column tabular layout (no cascading columns!) */
     const int col1X   = 14;
@@ -250,6 +268,7 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
 
     static const RgbColor kTitleBg = { 28, 52, 108 };
     static const RgbColor kDivCol  = { 72, 104, 168 };
+    const SysInfoUiStrings *siUi = &s_siUi[pmLangIndex6()];
     pmDrawSolidRect(chain, 10, 36, 300, 15, kTitleBg);
     RgbColor savedText = g_cfg.text;
     g_cfg.text = (RgbColor){ 0xFF, 0xFF, 0xFF };
@@ -262,13 +281,13 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
 
     /* --- Section 1: PlayStation 1 Hardware (100% direct silicon reads) --- */
     snprintf(c1, sizeof(c1), "BIOS: %s", s_sys.biosVerDate);
-    snprintf(c2, sizeof(c2), "Regi\xe3""o: %s", s_sys.consoleRegion);
+    snprintf(c2, sizeof(c2), "%s: %s", siUi->regionLbl, s_sys.consoleRegion);
     pmPrintString(chain, fontTex, col1X, y, c1, col1Max);
     pmPrintString(chain, fontTex, col2X, y, c2, col2Max);
     y += 13;
 
     snprintf(c1, sizeof(c1), "BIOS CRC32: %08X", (unsigned)s_sys.biosCrc32);
-    snprintf(c2, sizeof(c2), "V\xed""deo: %s", s_sys.videoMode);
+    snprintf(c2, sizeof(c2), "%s: %s", siUi->videoLbl, s_sys.videoMode);
     pmPrintString(chain, fontTex, col1X, y, c1, col1Max);
     pmPrintString(chain, fontTex, col2X, y, c2, col2Max);
     y += 13;
@@ -311,7 +330,7 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
         pmPrintString(chain, fontTex, col2X, y, c2, col2Max);
         y += 13;
 
-        snprintf(c1, sizeof(c1), "Perfil: %s %s (%s)", board, oc, scex);
+        snprintf(c1, sizeof(c1), "%s: %s %s (%s)", siUi->profileLbl, board, oc, scex);
         snprintf(c2, sizeof(c2), "Chip: %s @ %uMHz", chip, (unsigned)p->cpuClockMhz);
         pmPrintString(chain, fontTex, col1X, y, c1, col1Max);
         pmPrintString(chain, fontTex, col2X, y, c2, col2Max);
@@ -340,7 +359,7 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
         y += 13;
 
         snprintf(c1, sizeof(c1), "SCEX: %s", (p->flags & 1u) ? "Open-Drain" : "Push-Pull");
-        snprintf(c2, sizeof(c2), "SubQ CRC: %s", (p->flags & 2u) ? "Ativo" : "Padr\xe3""o");
+        snprintf(c2, sizeof(c2), "SubQ CRC: %s", (p->flags & 2u) ? siUi->subqOn : siUi->subqStd);
         pmPrintString(chain, fontTex, col1X, y, c1, col1Max);
         pmPrintString(chain, fontTex, col2X, y, c2, col2Max);
         y += 14;
@@ -354,8 +373,8 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
                 formatSizeMB(p->sdUsedMB, used, sizeof(used));
                 uint32_t pct = (uint32_t)(((uint64_t)p->sdUsedMB * 100u + (p->sdTotalMB / 2u)) / p->sdTotalMB);
                 if (pct > 100u) pct = 100u;
-                snprintf(sdLine, sizeof(sdLine), "SD (%s): %u%% (%s de %s)",
-                         fsStr, (unsigned)pct, used, tot);
+                snprintf(sdLine, sizeof(sdLine), "SD (%s): %u%% (%s %s %s)",
+                         fsStr, (unsigned)pct, used, g_lang->of, tot);
             } else {
                 snprintf(sdLine, sizeof(sdLine), "SD (%s): %s", fsStr, tot);
             }
@@ -370,7 +389,7 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
         pmPrintString(chain, fontTex, col1X, y, c1, col1Max);
         pmPrintString(chain, fontTex, col2X, y, c2, col2Max);
         y += 16;
-        pmPrintString(chain, fontTex, col1X, y, "Telemetria RP2040: Indispon\xed""vel (Emulador)", col2Max);
+        pmPrintString(chain, fontTex, col1X, y, siUi->noTelemetry, col2Max);
         y += 16;
         snprintf(c1, sizeof(c1), "LibCrypt: SBI/LSD");
         snprintf(c2, sizeof(c2), "MDEC: BS v1/v2/v3 + XA");

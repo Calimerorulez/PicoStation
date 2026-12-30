@@ -12,6 +12,7 @@
 #include "gpu.h"
 #include "pm_lang.h"
 #include "pm_proto.h"
+#include "psxproject/delay.h"
 
 /* ---- themes ---- */
 static const RgbColor kThemePs1Fat[5]    = {{0x08,0x08,0x28},{0x31,0x41,0xC5},{0x22,0x26,0x62},{0xFF,0xFF,0xFF},{0x4C,0x5E,0xF0}};
@@ -106,7 +107,10 @@ int pmCfgToIni(char *out, int cap, uint32_t rev) {
     uint32_t crc = pmCrc32((const uint8_t *)out, (size_t)n);
     n += snprintf(out + n, (size_t)(cap - n), "rev=%lu\n", (unsigned long)rev);
     n += snprintf(out + n, (size_t)(cap - n), "crc32=0x%08lX\n", (unsigned long)crc);
-    n += snprintf(out + n, (size_t)(cap - n), "snow=%u\n", g_cfg.snow ? 1u : 0u);
+    n += snprintf(out + n, (size_t)(cap - n), "snow=%u\n",
+                  (unsigned)(g_cfg.snow < PM_SEASON_COUNT ? g_cfg.snow : (PM_SEASON_COUNT - 1)));
+    n += snprintf(out + n, (size_t)(cap - n), "latest=%s\n",
+                  g_cfg.latest[0] ? g_cfg.latest : PM_SEASON_RELEASE_TAG);
     if (n > cap) n = cap;
     return n;
 }
@@ -142,6 +146,110 @@ void pmCfgFillPayload(void *payloadOut) {
     p->crc32 = pmCrc32((const uint8_t *)p, sizeof(PicoCfgPayload) - sizeof(uint32_t));
 }
 
+typedef struct {
+    const char *title;
+    const char *lblTheme;
+    const char *lblPpSkin;
+    const char *lblStyle;
+    const char *lblWallpaper;
+    const char *lblSs;
+    const char *lblAs;
+    const char *lblBtn;
+    const char *lblSaveTarget;
+    const char *lblSave;
+    const char *themeCustom;
+    const char *styleListOnly;
+    const char *styleListCover;
+    const char *ssOff;
+    const char *asOff;
+    const char *asSecFmt;
+    const char *btnWest;
+    const char *btnEast;
+    const char *stNoMc;
+    const char *stMcErr;
+    const char *stSaved;
+    const char *stNoSd;
+    const char *stSaving;
+    const char *stUnsaved;
+    const char *exitTitle;
+    const char *exitYes;
+    const char *exitNo;
+    const char *exitCancel;
+} SettingsUiStrings;
+
+static const SettingsUiStrings s_setUi[6] = {
+    /* 0: PT-BR */
+    {
+        "Configura\xe7\xf5""es", "Tema", "Tema PicoPlayer", "Estilo da lista", "Wallpaper",
+        "Protetor de Tela", "Autoin\xed""cio", "Confirmar/Voltar", "Onde salvar", "Salvar",
+        "Personalizado", "Apenas Lista", "Lista + Capa", "Desligado (0)", "Desativado",
+        "%u seg", "Padr\xe3""o Ocidental (\x91/\x94)", "Padr\xe3""o Oriental (\x94/\x91)",
+        "Nenhum Memory Card no Slot 1!", "Erro ao gravar Memory Card!",
+        "Configura\xe7\xf5""es salvas!", "Sem cart\xe3""o SD!",
+        "Salvando...", "Altera\xe7\xf5""es n\xe3""o salvas",
+        "Salvar altera\xe7\xf5""es?", "Sim (Salvar)", "N\xe3""o (Descartar)", "Cancelar"
+    },
+    /* 1: EN */
+    {
+        "Settings", "Theme", "PicoPlayer Theme", "List Style", "Wallpaper",
+        "Screensaver", "Autostart", "Confirm/Back", "Save Location", "Save",
+        "Custom", "List Only", "List + Cover", "Off (0)", "Disabled",
+        "%u sec", "Western Layout (\x91/\x94)", "Eastern Layout (\x94/\x91)",
+        "No Memory Card in Slot 1!", "Memory Card write error!",
+        "Settings saved!", "No SD card!",
+        "Saving...", "Unsaved changes",
+        "Save changes?", "Yes (Save)", "No (Discard)", "Cancel"
+    },
+    /* 2: DE */
+    {
+        "Einstellungen", "Design", "PicoPlayer-Design", "Listenstil", "Hintergrund",
+        "Bildschirmschoner", "Autostart", "Best\xe4""t./Zur\xfc""ck", "Speicherort", "Speichern",
+        "Benutzerdef.", "Nur Liste", "Liste + Cover", "Aus (0)", "Deaktiviert",
+        "%u Sek", "Westlich (\x91/\x94)", "\xd6""stlich (\x94/\x91)",
+        "Keine Memory Card in Slot 1!", "Memory Card Schreibfehler!",
+        "Einstellungen gespeichert!", "Keine SD-Karte!",
+        "Speichere...", "Ungespeicherte \xc4""nderungen",
+        "\xc4""nderungen speichern?", "Ja (Speichern)", "Nein (Verwerfen)", "Abbrechen"
+    },
+    /* 3: ES */
+    {
+        "Configuraci\xf3""n", "Tema", "Tema PicoPlayer", "Estilo de lista", "Fondo",
+        "Salvapantallas", "Autoinicio", "Confirmar/Volver", "Guardar en", "Guardar",
+        "Personalizado", "Solo lista", "Lista + Car\xe1""t.", "Apagado (0)", "Desactivado",
+        "%u seg", "Occidental (\x91/\x94)", "Oriental (\x94/\x91)",
+        "\xa1""Sin Memory Card en Slot 1!", "\xa1""Error al grabar Memory Card!",
+        "\xa1""Configuraci\xf3""n guardada!", "\xa1""Sin tarjeta SD!",
+        "Guardando...", "Cambios sin guardar",
+        "\xbf""Guardar cambios?", "S\xed"" (Guardar)", "No (Descartar)", "Cancelar"
+    },
+    /* 4: FR */
+    {
+        "Param\xe8""tres", "Th\xe8""me", "Th\xe8""me PicoPlayer", "Style de liste", "Fond d'\xe9""cran",
+        "\xc9""cran de veille", "Auto-lancement", "Valider/Retour", "Enregistrer sur", "Enregistrer",
+        "Personnalis\xe9""", "Liste seule", "Liste + Jaq.", "D\xe9""sactiv\xe9"" (0)", "D\xe9""sactiv\xe9""",
+        "%u s", "Occidental (\x91/\x94)", "Oriental (\x94/\x91)",
+        "Aucune Memory Card Slot 1 !", "Erreur \xe9""criture Memory Card !",
+        "Param\xe8""tres enregistr\xe9""s !", "Aucune carte SD !",
+        "Enregistrement...", "Modifications non sauv\xe9""es",
+        "Enregistrer ?", "Oui (Sauver)", "Non (Ignorer)", "Annuler"
+    },
+    /* 5: IT */
+    {
+        "Impostazioni", "Tema", "Tema PicoPlayer", "Stile lista", "Sfondo",
+        "Salvaschermo", "Avvio auto", "Conferma/Indietro", "Salva in", "Salva",
+        "Personalizz.", "Solo lista", "Lista + Cover", "Spento (0)", "Disattivato",
+        "%u sec", "Occidentale (\x91/\x94)", "Orientale (\x94/\x91)",
+        "Nessuna Memory Card Slot 1!", "Errore scrittura Memory Card!",
+        "Impostazioni salvate!", "Nessuna scheda SD!",
+        "Salvataggio...", "Modifiche non salvate",
+        "Salvare modifiche?", "S\xec"" (Salva)", "No (Scarta)", "Annulla"
+    }
+};
+
+static const SettingsUiStrings *setLang(void) {
+    return &s_setUi[pmLangIndex6()];
+}
+
 static const char *s_lastSaveStatus = NULL;
 
 static void pmSendSaveCfgToSd(const char *ini, int iniLen) {
@@ -156,13 +264,14 @@ static void pmSendSaveCfgToSd(const char *ini, int iniLen) {
 }
 
 bool pmSettingsSave(void) {
+    const SettingsUiStrings *ui = setLang();
     uint32_t oldRev = g_cfg.rev;
     uint32_t newRev = oldRev + 1u;
 
     if (g_cfg.saveTarget == PM_SAVE_MC) {
         bool mcPresent = pmMcPresent();
         if (!mcPresent) {
-            s_lastSaveStatus = "Nenhum Memory Card no Slot 1!";
+            s_lastSaveStatus = ui->stNoMc;
             g_cfg.rev = oldRev;
             return false;
         }
@@ -172,7 +281,7 @@ bool pmSettingsSave(void) {
         p.crc32 = pmCrc32((const uint8_t *)&p, sizeof(PicoCfgPayload) - sizeof(uint32_t));
         bool mcOk = pmMcWriteSave(&p);
         if (!mcOk) {
-            s_lastSaveStatus = "Erro ao gravar Memory Card!";
+            s_lastSaveStatus = ui->stMcErr;
             g_cfg.rev = oldRev;
             return false;
         }
@@ -184,7 +293,7 @@ bool pmSettingsSave(void) {
         }
         g_cfg.rev = newRev;
         g_cfg.crc32 = pmCfgComputeCrc32();
-        s_lastSaveStatus = "Configura\xe7\xf5""es salvas!";
+        s_lastSaveStatus = ui->stSaved;
         return true;
     }
 
@@ -192,7 +301,7 @@ bool pmSettingsSave(void) {
     pmSysInfoRefreshLive();
     if (!pmSysInfoIsSdPresent()) {
         g_cfg.saveTarget = PM_SAVE_MC;
-        s_lastSaveStatus = "Sem cart\xe3""o SD!";
+        s_lastSaveStatus = ui->stNoSd;
         g_cfg.rev = oldRev;
         return false;
     }
@@ -202,7 +311,29 @@ bool pmSettingsSave(void) {
     pmSendSaveCfgToSd(ini, iniLen);
     g_cfg.rev = newRev;
     g_cfg.crc32 = pmCfgComputeCrc32();
-    s_lastSaveStatus = "Configura\xe7\xf5""es salvas!";
+    s_lastSaveStatus = ui->stSaved;
+    return true;
+}
+
+bool pmSettingsApplyReleaseSeasonDefault(void) {
+    if (strcmp(g_cfg.latest, PM_SEASON_RELEASE_TAG) == 0) {
+        return false;
+    }
+    g_cfg.snow = PM_SEASON_RELEASE_DEFAULT;
+    strncpy(g_cfg.latest, PM_SEASON_RELEASE_TAG, sizeof(g_cfg.latest) - 1u);
+    g_cfg.latest[sizeof(g_cfg.latest) - 1u] = '\0';
+    if (pmSysInfoIsSdPresent()) {
+        uint32_t nextRev = g_cfg.rev + 1u;
+        char ini[1024];
+        int iniLen = pmCfgToIni(ini, (int)sizeof(ini), nextRev);
+        pmSendSaveCfgToSd(ini, iniLen);
+        g_cfg.rev = nextRev;
+        g_cfg.crc32 = pmCfgComputeCrc32();
+        /* Wait for RP2040 Core 1 to consume SAVE_CFG before subsequent directory commands. */
+        for (int i = 0; i < 80; i++) {
+            delayMicroseconds(1000);
+        }
+    }
     return true;
 }
 
@@ -210,11 +341,9 @@ bool pmSettingsSave(void) {
 #define SETTINGS_W 300
 #define SETTINGS_H 224
 
-static const char *kThemeNames[4] = {"PlayStation", "PSone", "Midnight/OLED", "Personalizado"};
 static const char *kPpSkinNames[2] = {"PlayStation", "PSone"};
 static const char *kSaveNames[2]  = {"SD (config.ini)", "Memory Card (Slot 1)"};
-static const char *kSsNames[5]    = {"Desligado (0)", "30s", "60s", "120s", "300s"};
-static const char *kAsNames[4]    = {"Desativado", "3 seg", "5 seg", "10 seg"};
+static const char *kSsVals[5]     = {NULL, "30s", "60s", "120s", "300s"};
 
 static void pmSettingsCopyCustomColors(RgbColor dst[5], const MenuConfig *src) {
     dst[0] = src->bg; dst[1] = src->frame; dst[2] = src->filelist; dst[3] = src->text; dst[4] = src->cursor;
@@ -266,6 +395,7 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
                               uint16_t buttons, uint16_t prevButtons,
                               void (*sfxClick)(void), void (*sfxSlide)(void)) {
     uint16_t pressed = (uint16_t)(~prevButtons & buttons);
+    const SettingsUiStrings *ui = setLang();
     static int sel = 0;
     static bool init = false;
     static bool s_dirty = false;
@@ -307,7 +437,7 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
         s_pendingSave = false;
         bool savedOk = pmSettingsSave();
         s_statusMsg = s_lastSaveStatus ? s_lastSaveStatus
-                                       : (savedOk ? "Configura\xe7\xf5""es salvas!" : "Erro ao gravar Memory Card!");
+                                       : (savedOk ? ui->stSaved : ui->stMcErr);
         if (savedOk) {
             s_snap = g_cfg;
             s_snap.cursor = pmSettingsBaseCursor();
@@ -353,7 +483,7 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
 
     int boxX = 10, boxY = 8;
     pmDrawBox(chain, boxX, boxY, SETTINGS_W, SETTINGS_H, true, g_cfg.filelist, false);
-    pmPrintString(chain, font, boxX + 6, boxY + 4, "Configura\xe7\xf5""es", boxX + SETTINGS_W - 4);
+    pmPrintString(chain, font, boxX + 6, boxY + 4, ui->title, boxX + SETTINGS_W - 4);
 
     if (s_ignoreBackUntilRelease) {
         if ((buttons & g_cfg.backMask) == 0u) {
@@ -380,7 +510,7 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
             if (sfxSlide) sfxSlide();
             if (s_confirmSel == 0) {
                 s_confirmExit = false;
-                s_statusMsg = "Salvando...";
+                s_statusMsg = ui->stSaving;
                 s_pendingSave = true;
                 s_pendingExitAfterSave = true;
             } else if (s_confirmSel == 1) {
@@ -431,9 +561,9 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
                     changed = true;
                 }
             } else if (sel == idxSnow) {
-                int next = g_cfg.snow ? 1 : 0;
-                if (pmSettingsStepIndex(&next, 2, leftPressed, rightPressed)) {
-                    g_cfg.snow = (next != 0);
+                int next = (int)(g_cfg.snow < PM_SEASON_COUNT ? g_cfg.snow : (PM_SEASON_COUNT - 1));
+                if (pmSettingsStepIndex(&next, PM_SEASON_COUNT, leftPressed, rightPressed)) {
+                    g_cfg.snow = (uint8_t)next;
                     changed = true;
                 }
             } else if (sel == idxStyle) {
@@ -507,7 +637,7 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
                 }
             } else if (sel == idxSave && openPressed) {
                 if (sfxSlide) sfxSlide();
-                s_statusMsg = "Salvando...";
+                s_statusMsg = ui->stSaving;
                 s_pendingSave = true;
                 s_pendingExitAfterSave = false;
             } else if (sel == idxBack && openPressed) {
@@ -536,12 +666,17 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
     /* Column width check (pmMeasureString):
      * left  boxX+8..colDivX-4 = 18..150: widest label "Correção Bootsector" = 110 px
      * right colDivX+6..boxX+SETTINGS_W-4 = 160..306: widest value
-     *       "Padrão Ocidental (X/O) \x89" = 128 px -> fits with 18 px margin. */
+     *       "Padrão Ocidental (\x91/\x94) \x89" = 136 px -> fits with 10 px margin. */
     bool confirmX = (g_cfg.openMask & BUTTON_MASK_X) != 0;
     bool sdPresent = pmSysInfoIsSdPresent();
     int themeIdx   = (int)(g_cfg.theme & 3u);
     int ppSkinIdx  = g_cfg.ppSkin ? 1 : 0;
-    int snowIdx    = g_cfg.snow ? 1 : 0;
+    int snowIdx    = (int)(g_cfg.snow < PM_SEASON_COUNT ? g_cfg.snow : (PM_SEASON_COUNT - 1));
+    const char *seasonNames[PM_SEASON_COUNT] = {
+        g_lang->seasonOff,
+        g_lang->seasonChristmas,
+        g_lang->seasonNewYear
+    };
     int styleIdx   = g_cfg.style ? 1 : 0;
     int wallIdx    = g_cfg.wallpaper ? 1 : 0;
     int ssIdx      = (int)pmScreensaverToIndex(g_cfg.screensaverSec);
@@ -562,53 +697,62 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
                       boxX+SETTINGS_W-4); \
         y += rowStep; } while(0)
 
-    ROW(idxTheme, "Tema", themeIdx, 4, kThemeNames[themeIdx]);
-    ROW(idxPpSkin, "Tema PicoPlayer", ppSkinIdx, 2, kPpSkinNames[ppSkinIdx]);
-    ROW(idxSnow, "Fazer nevar", snowIdx, 2, snowIdx ? "Sim" : "N\xe3""o");
-    ROW(idxStyle, "Estilo da lista", styleIdx, 2, g_cfg.style ? "Apenas Lista" : "Lista + Capa");
-    if (wallpaperOpt) { ROW(idxWall, "Wallpaper", wallIdx, 2, wallIdx ? "ON" : "OFF"); }
-    ROW(idxSs, "Protetor de Tela", ssIdx, 5, kSsNames[ssIdx]);
-    ROW(idxAs, "Autoin\xed""cio", asIdx, 4, kAsNames[asIdx]);
-    ROW(idxBtn, "Confirmar/Voltar", btnIdx, 2,
-        confirmX ? "Padr\xe3""o Ocidental (X/O)" : "Padr\xe3""o Oriental (O/X)");
-    if (showOc) { ROW(idxOc, "Overclock", ocIdx, 2, ocIdx ? "ON" : "OFF"); }
-    ROW(idxEdc, "Corre\xe7\xe3""o EDC", edcIdx, 2, edcIdx ? "ON" : "OFF");
-    ROW(idxBs, "Corre\xe7\xe3""o Bootsector", bsIdx, 2, bsIdx ? "ON" : "OFF");
-    ROW(idxSaveTarget, "Onde salvar", saveIdx, saveCount, kSaveNames[saveIdx]);
+    const char *themeNames[4] = {"PlayStation", "PSone", "Midnight/OLED", ui->themeCustom};
+    const char *ssName = (ssIdx == 0) ? ui->ssOff : kSsVals[ssIdx];
+    char asBuf[20];
+    const char *asName;
+    if (asIdx == 0) {
+        asName = ui->asOff;
+    } else {
+        snprintf(asBuf, sizeof(asBuf), ui->asSecFmt, (unsigned)kAutostartSecs[asIdx]);
+        asName = asBuf;
+    }
+    ROW(idxTheme, ui->lblTheme, themeIdx, 4, themeNames[themeIdx]);
+    ROW(idxPpSkin, ui->lblPpSkin, ppSkinIdx, 2, kPpSkinNames[ppSkinIdx]);
+    ROW(idxSnow, g_lang->seasonalEvents, snowIdx, PM_SEASON_COUNT, seasonNames[snowIdx]);
+    ROW(idxStyle, ui->lblStyle, styleIdx, 2, g_cfg.style ? ui->styleListOnly : ui->styleListCover);
+    if (wallpaperOpt) { ROW(idxWall, ui->lblWallpaper, wallIdx, 2, wallIdx ? "ON" : "OFF"); }
+    ROW(idxSs, ui->lblSs, ssIdx, 5, ssName);
+    ROW(idxAs, ui->lblAs, asIdx, 4, asName);
+    ROW(idxBtn, ui->lblBtn, btnIdx, 2, confirmX ? ui->btnWest : ui->btnEast);
+    if (showOc) { ROW(idxOc, g_lang->overclock, ocIdx, 2, ocIdx ? "ON" : "OFF"); }
+    ROW(idxEdc, g_lang->edcCorrection, edcIdx, 2, edcIdx ? "ON" : "OFF");
+    ROW(idxBs, g_lang->bootsectorFix, bsIdx, 2, bsIdx ? "ON" : "OFF");
+    ROW(idxSaveTarget, ui->lblSaveTarget, saveIdx, saveCount, kSaveNames[saveIdx]);
     pmDrawSolidRect(chain, colDivX, tableTopY, 1, (y - 1) - tableTopY, g_cfg.frame);
     pmDrawSolidRect(chain, boxX + 6, y + 1, SETTINGS_W - 12, 1, g_cfg.frame);
     y += 4;
     if (idxSave == sel) pmDrawSolidRect(chain, boxX+4, y-1, SETTINGS_W-8, rowStep-1, g_cfg.cursor);
-    pmPrintString(chain, font, boxX+8, y, "Salvar", boxX+SETTINGS_W-4); y += rowStep;
+    pmPrintString(chain, font, boxX+8, y, ui->lblSave, boxX+SETTINGS_W-4); y += rowStep;
     if (idxBack == sel) pmDrawSolidRect(chain, boxX+4, y-1, SETTINGS_W-8, rowStep-1, g_cfg.cursor);
-    pmPrintString(chain, font, boxX+8, y, "Voltar", boxX+SETTINGS_W-4); y += rowStep;
+    pmPrintString(chain, font, boxX+8, y, g_lang->back, boxX+SETTINGS_W-4); y += rowStep;
     #undef ROW
 
     {
         if (s_statusMsg) {
             pmPrintString(chain, font, boxX+8, boxY+SETTINGS_H-15, s_statusMsg, boxX+SETTINGS_W-4);
         } else if (s_dirty) {
-            pmPrintString(chain, font, boxX+8, boxY+SETTINGS_H-15, "Altera\xe7\xf5""es n\xe3""o salvas", boxX+SETTINGS_W-4);
+            pmPrintString(chain, font, boxX+8, boxY+SETTINGS_H-15, ui->stUnsaved, boxX+SETTINGS_W-4);
         }
     }
 
     if (s_confirmExit) {
-        static const char *kConfirmOpts[3] = {
-            "Sim (Salvar)",
-            "N\xe3""o (Descartar)",
-            "Cancelar"
+        const char *confirmOpts[3] = {
+            ui->exitYes,
+            ui->exitNo,
+            ui->exitCancel
         };
         int cw = 188, ch = 76;
         int cx = (320 - cw) / 2;
         int cy = (240 - ch) / 2;
         pmDrawBox(chain, cx, cy, cw, ch, true, g_cfg.bg, false);
-        pmPrintString(chain, font, cx + 10, cy + 6, "Salvar altera\xe7\xf5""es?", cx + cw - 6);
+        pmPrintString(chain, font, cx + 10, cy + 6, ui->exitTitle, cx + cw - 6);
         for (int i = 0; i < 3; i++) {
             int oy = cy + 24 + i * 15;
             if (i == s_confirmSel) {
                 pmDrawSolidRect(chain, cx + 6, oy - 1, cw - 12, 13, g_cfg.cursor);
             }
-            pmPrintString(chain, font, cx + 12, oy, kConfirmOpts[i], cx + cw - 6);
+            pmPrintString(chain, font, cx + 12, oy, confirmOpts[i], cx + cw - 6);
         }
     }
     return true;

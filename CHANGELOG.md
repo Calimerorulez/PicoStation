@@ -4,6 +4,44 @@ Todas as mudanças relevantes do ecossistema **PicoStation** (Firmware RP2040, P
 
 ---
 
+## Release 2.9 (2026-12-30)
+
+**Versões incluídas:**
+- **Firmware PicoStation (RP2040):** `2.9`
+- **PicoMenu (PS1):** `2.8`
+- **PicoPlayer (Áudio, Vídeos FMV/MDEC & SoundScope):** `2.4` *(inalterado nesta release)*
+- **PicoManager (Desktop):** `2.6.1`
+
+### Destaque — Utilitários de diagnóstico no PS1, Eventos Sazonais e mais de `33 KB` livres
+Esta release traz os utilitários de diagnóstico das etapas **4A e 4B** no hub **Ferramentas** (`SELECT`) do **PicoMenu**, reforços de integridade na escrita do cartão SD/Memory Card, salto alfabético `L2`/`R2`, **Eventos Sazonais** (Natal e Ano Novo), tradução completa nos **6 idiomas**, correções de estabilidade no streaming de FMVs e Full Boot em hardware real e atualização do **PicoManager** para `2.6.1`.
+
+### Firmware PicoStation `2.9` (RP2040)
+- **Protocolo SDIO `2.9` e pasta `/Dumps/`:** suporte seguro à criação automática e transferência de arquivos em `/Dumps/BIOS` e `/Dumps/MemoryCards`, com validação de estado e ocultação fixa da pasta `Dumps` na listagem raiz de jogos (ao lado de `UPDATE` e `PICOPLAYER`).
+- **Integridade de escrita SD e exclusão mútua:** timeout por tempo (`500 ms`) no caminho de escrita e `CTRL_SYNC`, proteção de buffers compartilhados entre Core 0 e Core 1 e invalidação limpa do cache de assets ao iniciar/encerrar sessões SDIO ou abrir a tampa.
+- **SRAM, pilha e caminhos em RAM:** pilha do Core 1 ampliada para `4 KB`, remoção de tabelas de *unwind* desnecessárias em RAM, compartilhamento seguro dos buffers SDIO sobre a área de cache de assets (mantendo **heap livre acima de `33 KB`** em `PU-8` e `PU-18`) e caminhos críticos de leitura de setores mantidos em SRAM (`0` desvios para Flash nos loops quentes).
+- **Estabilidade de áudio/FMV e Full Boot em hardware real:** alarme dedicado `TIMER_IRQ_0` 100% em RAM para geração de SubQ (sem chamadas à Flash nos loops quentes do Core 0), pulso `SCOR` estável de `5 µs` e temporização rápida em RAM nas rotinas de controle/sled, reinicialização limpa do Full Boot e do barramento I2S (ordem segura dos PWMs após quiesce e timeouts finitos) e fechamento limpo dos arquivos de menu ao montar imagens de disco.
+
+### PicoMenu `2.8`
+- **Suíte de Vídeo `240p`/`256p`:** padrões essenciais de calibração (grade/overscan, barras de cor/SMPTE, escala de cinza/PLUGE, checkerboard/nitidez, drop shadow/scroll), detecção automática de modo NTSC/PAL e HUD com legenda clara de todos os botões ativos.
+- **Teste de Áudio SPU:** 5 testes independentes (balanço L/R, tom senoidal, varredura sweep, ruído branco e ADSR com 8 vozes), marcador claro de teste ativo, descrição contextual por linha e silenciamento limpo ao sair.
+- **Benchmark do CD-ROM:** medição real de streaming contínuo `1×` e `2×`, tempos de seek curto/longo, verificação de integridade e bloco de referência calibrado em hardware real (`PU-8` e `PU-18`).
+- **BIOS Dumper:** dump completo dos `512 KB` da BIOS do PlayStation 1 para `SD:/Dumps/BIOS/` com exibição de versão, região e CRC32.
+- **Backup, Restauração e Exclusão de Memory Card no SD:** integrados diretamente ao menu de ações do **Gerenciador de Memory Cards** (mantido a `60 FPS`), operando em `SD:/Dumps/MemoryCards/` com validação do diretório antes da gravação e ordem segura de escrita (dados primeiro, diretório por último).
+- **Salto alfabético `L2`/`R2` e estabilidade de navegação:** salto rápido por letra na lista de jogos com indicador visível suavemente mesmo segurando o botão, além de priorização limpa de troca de pasta sobre pré-busca de capas após abrir/fechar a tampa.
+- **Full Boot e Overclock:** espera pela confirmação (`INT3` + `INT2`) da parada do CD-ROM antes do hard reset, silenciamento de SPU e timers no fallback de soft reset e correção da lista de exceções de overclock sobre o caminho real do jogo.
+- **Eventos Sazonais (`snow=0|1|2`) e promoção automática (`latest=2.9`):** `Desligado`, `Natal` (neve + gorro no logotipo, restrito exclusivamente ao modo Natal) e `Ano Novo` (fogos de artifício no fundo do menu). No primeiro boot após atualizar de versões anteriores, `Ano Novo` é ativado automaticamente uma única vez e `latest=2.9` é salvo fora do CRC32; escolhas manuais posteriores são sempre respeitadas.
+- **Tradução completa nos 6 idiomas e consistência visual:** `PT-BR`, `EN`, `DE`, `ES`, `FR` e `IT` cobertos em Configurações, Gerenciador de MC, Backup/Restaurar, Vídeo `240p`, Benchmark CD-ROM e Cheats; glifos gráficos padronizados em todo o menu; seta animada restrita a listas reais; rodapés de confirmação unificados nos 4 modais destrutivos.
+
+### PicoPlayer `2.4`
+- Mantido sem alterações nesta release (100% compatível com `PicoStation 2.9` e `PicoMenu 2.8`).
+
+### PicoManager `2.6.1`
+- **Eventos Sazonais (`snow=0|1|2`) e `latest=2.9`:** novo seletor visual (`0 - Desligado`, `1 - Natal (Neve)`, `2 - Ano Novo (Fogos)`) na aba Configurações e preservação automática de `latest=` fora do CRC32.
+- **Compatibilidade com `/Dumps/`:** scanners de jogos e imagens agora ignoram `Dumps/` na raiz do SD, evitando listar dumps de BIOS ou backups `.mcr` como jogos.
+- **Correções na aba Configurações:** corrigida conversão de `Onde salvar` (`config.ini no SD` / `Memory Card (Slot 1)`), seleção de layout de botões `Ocidente`/`Ásia` e sincronia entre o seletor de Tema e `theme=` no `config.ini`.
+
+---
+
 ## Release 2.8 (2026-12-24)
 
 **Versões incluídas:**

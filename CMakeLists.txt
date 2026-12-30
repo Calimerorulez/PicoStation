@@ -101,8 +101,11 @@ target_compile_definitions(
     PICO_DEFAULT_UART_RX_PIN=1
     PICO_XOSC_STARTUP_DELAY_MULTIPLIER=64
     PICO_MALLOC_PANIC=0
+    PICO_CORE1_STACK_SIZE=0x1000
     MAXINDEX=2
 )
+
+target_compile_options(${PROJECT_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>)
 
 # The official PM release keeps the 0xbeef SubQ CRC placeholder. Enabling
 # this is experimental and should only be used for hardware validation.

@@ -17,7 +17,7 @@ class MechCommand;
 class I2S {
   public:
     I2S() {};
-    int dmaChannel;
+    int dmaChannel = -1;
     volatile bool menu_active;
     volatile bool s_doorPending;
     volatile bool m_ppVideoMounted = false;
@@ -26,15 +26,7 @@ class I2S {
     int getSectorSending() { return m_sectorSending.Load(); }
     uint64_t getLastSectorTime() { return m_lastSectorTime.Load(); }
     bool isSdReadInProgress() const { return m_sdReadInProgress; }
-	void reinitI2S() {
-		for (int i = 0; i < CACHED_SECS; i++) {
-			loadedSector[i] = -2;
-		}
-		lastSector = -1;
-		i2s_state = 0;
-		m_sectorSending = -1;
-		m_lastSectorTime = 0;
-	}
+    void reinitI2S();
 
     [[noreturn]] void start(MechCommand &mechCommand);
 	

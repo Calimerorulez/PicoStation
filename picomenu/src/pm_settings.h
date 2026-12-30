@@ -30,5 +30,10 @@ bool pmSettingsDrawAndUpdate(DMAChain *chain, const TextureInfo *font,
 /* Persist current g_cfg. */
 bool pmSettingsSave(void);
 
+/* First-boot post-update seasonal default: if latest != PM_SEASON_RELEASE_TAG,
+ * sets g_cfg.snow = PM_SEASON_RELEASE_DEFAULT, g_cfg.latest = PM_SEASON_RELEASE_TAG,
+ * and atomically persists config.ini on SD (silent on read-only/legacy/no-SD). */
+bool pmSettingsApplyReleaseSeasonDefault(void);
+
 /* rev/crc32 for memcard payload. */
 void pmCfgFillPayload(void *payloadOut); /* PicoCfgPayload* */

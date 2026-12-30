@@ -17,6 +17,7 @@
 #include "ff.h"
 #include "global.h"
 #include "hardware/pio.h"
+#include "hardware/timer.h"
 #include "logging.h"
 #include "main.pio.h"
 #include "modchip.h"
@@ -76,6 +77,36 @@ static uint16_t *generateScramblingLUT()
     return ScramblingLUT;
 }
 
+void picostation::I2S::reinitI2S()
+{
+    if (dmaChannel >= 0)
+    {
+        const uint32_t startUs = timer_hw->timerawl;
+        while (dma_channel_is_busy(dmaChannel) && (timer_hw->timerawl - startUs) < 20000u)
+        {
+            tight_loop_contents();
+        }
+        if (dma_channel_is_busy(dmaChannel))
+        {
+            dma_hw->abort = 1u << static_cast<unsigned int>(dmaChannel);
+            const uint32_t abortStartUs = timer_hw->timerawl;
+            while (dma_channel_is_busy(dmaChannel) && (timer_hw->timerawl - abortStartUs) < 2000u)
+            {
+                tight_loop_contents();
+            }
+        }
+    }
+    picostation::resetI2sDataSm();
+    for (int i = 0; i < CACHED_SECS; i++)
+    {
+        loadedSector[i] = -2;
+    }
+    lastSector = -1;
+    i2s_state = 0;
+    m_sectorSending = -1;
+    m_lastSectorTime = 0;
+}
+
 int picostation::I2S::initDMA(const volatile void *read_addr, unsigned int transfer_count)
 {
     int channel = dma_claim_unused_channel(true);
@@ -127,7 +158,7 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 {
     picostation::ModChip modChip;
     static uint32_t pioSamples[CACHED_SECS][1176];
-    static uint16_t *cdScramblingLUT = generateScramblingLUT();
+    uint16_t * const cdScramblingLUT = generateScramblingLUT();
 
     static uint8_t bufferForDMA = 1;
     static uint8_t bufferForSDRead = 0;
@@ -193,7 +224,6 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 
         // Non-blocking lid hot-swap state machine (PicoMenu, PicoPlayer music/video)
         {
-            const uint64_t nowUs = time_us_64();
             const bool hotswapAllowed = (menu_active || g_picoAudio.isActive() || m_ppVideoMounted || sdEjectedForLid);
             if (!hotswapAllowed)
             {
@@ -202,6 +232,7 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
             }
             else
             {
+                const uint64_t nowUs = picostation::fastTimeUs64();
                 const bool rawOpen = (gpio_get(Pin::DOOR) != 0);
                 if (!sdEjectedForLid)
                 {
@@ -228,6 +259,11 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
                                 picostation::g_readyDataKind = picostation::MenuDataKind::NONE;
                                 listReadyState = 0;
                                 picostation::g_fileCmdSeq = picostation::g_fileCmdSeq.Load() + 1u;
+                                picostation::g_sdioAcceptData = false;
+                                picostation::g_sdioBusy = false;
+                                picostation::g_sdioInExec = false;
+                                picostation::g_sdioBufLen = 0;
+                                picostation::g_assetCacheDirty = true;
                                 picostation::unlockFileCmd(irq);
                             }
                             picostation::DirectoryListing::unmount();
@@ -316,6 +352,7 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 			picostation::cancelSubqAlarm();
 			mechCommand.cancelSoct();
 			g_picoAudio.deactivate();
+			picostation::DirectoryListing::closeSdioIfOpen();
 			g_discImage.unload();
 			g_discImage.makeDummyCue();
 			m_ppVideoMounted = false;
@@ -327,6 +364,11 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 				needFileCheckAction = picostation::FileListingStates::IDLE;
 				picostation::g_readyDataKind = picostation::MenuDataKind::NONE;
 				listReadyState = 0;
+				picostation::g_sdioAcceptData = false;
+				picostation::g_sdioBusy = false;
+				picostation::g_sdioInExec = false;
+				picostation::g_sdioBufLen = 0;
+				picostation::g_assetCacheDirty = true;
 				picostation::unlockFileCmd(irq);
 			}
 			g_targetPlaybackSpeed = 1;
@@ -433,6 +475,10 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 				pendingAction = needFileCheckAction.Load();
 				cmdSeq = picostation::g_fileCmdSeq.Load();
 				cmdArg = g_fileArg.Load();
+				if (pendingAction == picostation::FileListingStates::SDIO_EXEC && !listReadyState.Load())
+				{
+					picostation::g_sdioInExec = true;
+				}
 				picostation::unlockFileCmd(irq);
 			}
 
@@ -486,6 +532,8 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 					picostation::cancelSubqAlarm();
 					mechCommand.cancelSoct();
 					g_picoAudio.deactivate();
+					reinitI2S();
+					picostation::DirectoryListing::closeMenuAssets();
 					s_dataLocation = picostation::DiscImage::DataLocation::SDCard;
 					char filePath[c_maxFilePathLength + 1];
 					bool gotPath = false;
@@ -651,6 +699,22 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 					{
 						picostation::DirectoryListing::openLastGame();
 						commitMenuReady(cmdSeq, picostation::MenuDataKind::LASTGAME, true, &lastSector);
+					}
+					break;
+				}
+
+				case picostation::FileListingStates::SDIO_EXEC:
+				{
+					if (!listReadyState.Load())
+					{
+						picostation::DirectoryListing::execSdio(static_cast<uint16_t>(cmdArg));
+						commitMenuReady(cmdSeq, picostation::MenuDataKind::SDIO, true, &lastSector);
+					}
+					{
+						const uint32_t sdioIrq = picostation::lockFileCmd();
+						picostation::g_sdioInExec = false;
+						picostation::g_sdioBusy = false;
+						picostation::unlockFileCmd(sdioIrq);
 					}
 					break;
 				}
@@ -907,6 +971,14 @@ static bool __time_critical_func(commitMenuReady)(const uint32_t cmdSeq, picosta
 				{
 					g_discImage.buildSector(currentSector - c_leadIn, pioSamples[bufferForSDRead], picostation::DirectoryListing::readLastGame(), cdScramblingLUT);
 				}
+				else if (currentSector == 4820 && readyKind == picostation::MenuDataKind::SDIO)
+				{
+					g_discImage.buildSector(currentSector - c_leadIn, pioSamples[bufferForSDRead], picostation::DirectoryListing::readSdioStatus(), cdScramblingLUT);
+				}
+				else if (currentSector == 4821 && readyKind == picostation::MenuDataKind::SDIO)
+				{
+					g_discImage.buildSector(currentSector - c_leadIn, pioSamples[bufferForSDRead], picostation::DirectoryListing::readSdioData(), cdScramblingLUT);
+				}
 				else if (currentSector >= 4850 && currentSector < 4858 && readyKind == picostation::MenuDataKind::COVER)
 				{
 					g_discImage.buildSector(currentSector - c_leadIn, pioSamples[bufferForSDRead], picostation::DirectoryListing::readCover(currentSector - 4850), cdScramblingLUT);
@@ -1004,7 +1076,7 @@ continue_transfer:
 			{
 				// Publish timestamp before sector ID so Core 0 never pairs the
 				// new sector with the previous sector's timestamp.
-				m_lastSectorTime = time_us_64();
+				m_lastSectorTime = picostation::fastTimeUs64();
 				m_sectorSending = loadedSector[bufferForDMA];
 
 				dma_hw->ch[dmaChannel].read_addr = (uint32_t)pioSamples[bufferForDMA];
@@ -1024,7 +1096,7 @@ continue_transfer:
 			}
 			else if(picostation::g_subqDelay == false)
 			{
-				m_lastSectorTime = time_us_64();
+				m_lastSectorTime = picostation::fastTimeUs64();
 				m_sectorSending = currentSector;
 			}
         }

@@ -17,6 +17,7 @@ class MechCommand {
     void initLock();
     bool getSens(const size_t what) const;
     void setSens(const size_t what, const bool new_value);
+    void resetSens();
     void setcoutsens() { m_currentSens = 12;}
     bool getSoct();
     void setSoct(const bool new_value);
@@ -41,6 +42,7 @@ class MechCommand {
     }
     void drainMechFifoLocked();
     void dispatchFileAction(FileListingStates nextAction, bool clearReady, uint32_t arg);
+    static int64_t focusOnAlarmCallback(alarm_id_t id, void *user_data);
 	enum MECH_COMMAND
 	{
 		MECH_CMD_FOCUS_CONTROL = 0x0,
@@ -131,6 +133,20 @@ class MechCommand {
 		EXTENDED_MOUNT_LASTGAME = 10,
 		EXTENDED_SET_LASTCHEATS = 11,
 		EXTENDED_SD_REMOUNT = 12
+	};
+
+	enum SDIO_OP
+	{
+		SDIO_OP_OPEN_WRITE   = 1,
+		SDIO_OP_RESET_BUF    = 2,
+		SDIO_OP_RLE_WORD     = 3,
+		SDIO_OP_WRITE_CHUNK  = 4,
+		SDIO_OP_CLOSE_COMMIT = 5,
+		SDIO_OP_LIST_SAVES   = 6,
+		SDIO_OP_OPEN_READ    = 7,
+		SDIO_OP_READ_CHUNK   = 8,
+		SDIO_OP_CLOSE_READ   = 9,
+		SDIO_OP_DELETE       = 10
 	};
 
 	typedef union mech_cmd_t

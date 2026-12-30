@@ -89,6 +89,17 @@ void __time_critical_func(picostation::MechCommand::drainMechFifoLocked)()
 void __time_critical_func(picostation::MechCommand::dispatchFileAction)(FileListingStates nextAction, bool clearReady, uint32_t arg)
 {
     const uint32_t irq = picostation::lockFileCmd();
+    if (nextAction != FileListingStates::SDIO_EXEC)
+    {
+        if (needFileCheckAction.Load() == FileListingStates::SDIO_EXEC && !picostation::g_sdioInExec)
+        {
+            picostation::g_sdioBusy = false;
+        }
+        if (!picostation::g_sdioBusy && !picostation::g_sdioInExec)
+        {
+            picostation::g_sdioAcceptData = false;
+        }
+    }
     if (clearReady)
     {
         listReadyState = 0;
@@ -118,7 +129,7 @@ void __time_critical_func(picostation::MechCommand::processLatchedCommand)()
     {
 		case MECH_CMD_TRACKING_MODE:
 		{
-			const uint64_t now = time_us_64();
+			const uint64_t now = picostation::fastTimeUs64();
 			if (!g_driveMechanics.isSledStopped())
 			{
 				DEBUG_PRINT("%c\n", (!m_dir) ? '+' : '-');
@@ -180,16 +191,7 @@ void __time_critical_func(picostation::MechCommand::processLatchedCommand)()
 					m_i2s.i2s_set_state(0);
 					setSens(SENS::XBUSY, true);
 					const uint32_t irq = save_and_disable_interrupts();
-					const alarm_id_t alarm = add_alarm_in_ms(15, [](alarm_id_t id, void *user_data) -> int64_t 
-					{
-						picostation::MechCommand *mechCommand = static_cast<picostation::MechCommand *>(user_data);
-						if (mechCommand->m_xbusyAlarm == id)
-						{
-							mechCommand->m_xbusyAlarm = -1;
-							mechCommand->resetXBUSY();
-						}
-						return 0;
-					}, this, true);
+					const alarm_id_t alarm = add_alarm_in_ms(15, focusOnAlarmCallback, this, true);
 					m_xbusyAlarm = (alarm >= 0) ? alarm : -1;
 					restore_interrupts(irq);
 					break;
@@ -356,6 +358,60 @@ void __time_critical_func(picostation::MechCommand::processLatchedCommand)()
 				case COMMAND_IO_COMMAND:
 				{
 					g_fileArg = command.custom_cmd.arg;
+					const uint8_t op = static_cast<uint8_t>((command.custom_cmd.arg >> 12) & 0x0Fu);
+					const uint16_t param = static_cast<uint16_t>(command.custom_cmd.arg & 0x0FFFu);
+					if (op == SDIO_OP_RESET_BUF)
+					{
+						const uint32_t dataIrq = picostation::lockFileCmd();
+						if (!picostation::g_sdioBusy && !picostation::g_assetLoading)
+						{
+							picostation::g_sdioBufLen = 0;
+							picostation::g_sdioLastWord = 0;
+							picostation::g_sdioAcceptData = true;
+							picostation::g_assetCacheDirty = true;
+						}
+						picostation::unlockFileCmd(dataIrq);
+					}
+					else if (op == SDIO_OP_RLE_WORD)
+					{
+						const uint32_t dataIrq = picostation::lockFileCmd();
+						if (!picostation::g_sdioBusy && !picostation::g_assetLoading && picostation::g_sdioAcceptData)
+						{
+							uint32_t count = param;
+							if (count > 1024u) count = 1024u;
+							const uint16_t w = picostation::g_sdioLastWord;
+							const uint8_t lo = static_cast<uint8_t>(w & 0xFFu);
+							const uint8_t hi = static_cast<uint8_t>((w >> 8) & 0xFFu);
+							uint32_t pos = picostation::g_sdioBufLen;
+							while (count > 0u && pos + 2u <= sizeof(picostation::g_sdioBuf))
+							{
+								picostation::g_sdioBuf[pos] = lo;
+								picostation::g_sdioBuf[pos + 1u] = hi;
+								pos += 2u;
+								count--;
+							}
+							picostation::g_sdioBufLen = pos;
+						}
+						picostation::unlockFileCmd(dataIrq);
+					}
+					else if (op >= SDIO_OP_OPEN_WRITE && op <= SDIO_OP_DELETE)
+					{
+						const uint32_t dataIrq = picostation::lockFileCmd();
+						if (picostation::g_sdioBusy)
+						{
+							picostation::unlockFileCmd(dataIrq);
+							break;
+						}
+						picostation::g_sdioAcceptData = false;
+						picostation::g_sdioBusy = true;
+						picostation::g_assetCacheDirty = true;
+						listReadyState = 0;
+						picostation::g_readyDataKind = picostation::MenuDataKind::NONE;
+						g_fileArg = command.custom_cmd.arg;
+						picostation::g_fileCmdSeq = picostation::g_fileCmdSeq.Load() + 1u;
+						needFileCheckAction = FileListingStates::SDIO_EXEC;
+						picostation::unlockFileCmd(dataIrq);
+					}
 					DEBUG_PRINT("COMMAND_IO_COMMAND %x\n", command.custom_cmd.arg);
 					break;
 				}
@@ -367,18 +423,26 @@ void __time_critical_func(picostation::MechCommand::processLatchedCommand)()
 					{
 						const uint32_t dataIrq = picostation::lockFileCmd();
 						if (picostation::g_savingCfg && picostation::g_saveCfgLen + 2u <= sizeof(picostation::g_saveCfgBuf))
-					{
-						uint32_t pos = picostation::g_saveCfgLen;
-						picostation::g_saveCfgBuf[pos] = (uint8_t)(command.custom_cmd.arg & 0xFFu);
-						picostation::g_saveCfgBuf[pos + 1u] = (uint8_t)((command.custom_cmd.arg >> 8) & 0xFFu);
-						picostation::g_saveCfgLen = pos + 2u;
-					}
-					else if (picostation::g_settingLastCheats && picostation::g_lastCheatMaskPos + 2u <= 16u)
-					{
-						uint32_t pos = picostation::g_lastCheatMaskPos;
-						picostation::g_lastCheatMask[pos] = (uint8_t)(command.custom_cmd.arg & 0xFFu);
-						picostation::g_lastCheatMask[pos + 1u] = (uint8_t)((command.custom_cmd.arg >> 8) & 0xFFu);
-						picostation::g_lastCheatMaskPos = pos + 2u;
+						{
+							uint32_t pos = picostation::g_saveCfgLen;
+							picostation::g_saveCfgBuf[pos] = (uint8_t)(command.custom_cmd.arg & 0xFFu);
+							picostation::g_saveCfgBuf[pos + 1u] = (uint8_t)((command.custom_cmd.arg >> 8) & 0xFFu);
+							picostation::g_saveCfgLen = pos + 2u;
+						}
+						else if (picostation::g_settingLastCheats && picostation::g_lastCheatMaskPos + 2u <= 16u)
+						{
+							uint32_t pos = picostation::g_lastCheatMaskPos;
+							picostation::g_lastCheatMask[pos] = (uint8_t)(command.custom_cmd.arg & 0xFFu);
+							picostation::g_lastCheatMask[pos + 1u] = (uint8_t)((command.custom_cmd.arg >> 8) & 0xFFu);
+							picostation::g_lastCheatMaskPos = pos + 2u;
+						}
+						else if (!picostation::g_sdioBusy && !picostation::g_assetLoading && picostation::g_sdioAcceptData && picostation::g_sdioBufLen + 2u <= sizeof(picostation::g_sdioBuf))
+						{
+							uint32_t pos = picostation::g_sdioBufLen;
+							picostation::g_sdioBuf[pos] = (uint8_t)(command.custom_cmd.arg & 0xFFu);
+							picostation::g_sdioBuf[pos + 1u] = (uint8_t)((command.custom_cmd.arg >> 8) & 0xFFu);
+							picostation::g_sdioLastWord = static_cast<uint16_t>(command.custom_cmd.arg);
+							picostation::g_sdioBufLen = pos + 2u;
 						}
 						picostation::unlockFileCmd(dataIrq);
 					}
@@ -579,8 +643,35 @@ void __time_critical_func(picostation::MechCommand::setSens)(const size_t what, 
     restore_interrupts(irq);
 }
 
-bool picostation::MechCommand::getSoct() { return m_soctEnabled.Load(); }
-void picostation::MechCommand::setSoct(const bool new_value) { m_soctEnabled = new_value; }
+void picostation::MechCommand::resetSens()
+{
+    static constexpr bool kDefaultSens[16] = {
+        1, 1, 1, 1, 1, 0, 1, 1,
+        1, 1, 0, 0, 0, 1, 0, 1
+    };
+    const uint32_t irq = save_and_disable_interrupts();
+    for (size_t i = 0; i < 16; i++)
+    {
+        m_sensData[i] = kDefaultSens[i];
+    }
+    m_currentSens = 0;
+    gpio_put(Pin::SENS, m_sensData[0]);
+    restore_interrupts(irq);
+}
+
+int64_t __time_critical_func(picostation::MechCommand::focusOnAlarmCallback)(alarm_id_t id, void *user_data)
+{
+    picostation::MechCommand *mechCommand = static_cast<picostation::MechCommand *>(user_data);
+    if (mechCommand->m_xbusyAlarm == id)
+    {
+        mechCommand->m_xbusyAlarm = -1;
+        mechCommand->resetXBUSY();
+    }
+    return 0;
+}
+
+bool __time_critical_func(picostation::MechCommand::getSoct)() { return m_soctEnabled.Load(); }
+void __time_critical_func(picostation::MechCommand::setSoct)(const bool new_value) { m_soctEnabled = new_value; }
 
 void __time_critical_func(picostation::MechCommand::resetXBUSY)()
 {

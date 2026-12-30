@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PicoManager Core — Open-source SD Card Manager & Audio Encoder for PicoStation 2.6.
+PicoManager Core — Open-source SD Card Manager & Audio Encoder for PicoStation 2.9 (PicoManager 2.6.1).
 
 Features:
 - PS1 ISO9660 GameID extraction from .cue/.bin (SYSTEM.CNF -> SLUS-00748)
@@ -150,6 +150,12 @@ class MenuConfigData:
     ppskin: int = 0         # 0 PU-20 (clássico), 1 Studio Prata (claro)
     rev: int = 0            # Contador monotônico para sync SD<->MC<->PicoManager
     crc32: int = 0          # CRC32 (IEEE) do corpo canônico (sem rev/crc32)
+    snow: int = 1           # 0=Desligado, 1=Natal (neve), 2=Ano Novo (fogos)
+    latest: str = ""        # Tag da ultima release iniciada (ex.: "2.9")
+
+
+SEASON_RELEASE_TAG = "2.9"
+SEASON_RELEASE_DEFAULT = 2
 
 
 @dataclass
@@ -495,9 +501,9 @@ class GameEntry:
 
 
 def list_sd_games(sd_root: Path) -> List[GameEntry]:
-    """Lists all .cue games on the SD card (excluding UPDATE and PicoPlayer)."""
+    """Lists all .cue games on the SD card (excluding UPDATE, PicoPlayer, and Dumps)."""
     games: List[GameEntry] = []
-    skip_dirs = {"update", "picoplayer", "system volume information", "$recycle.bin"}
+    skip_dirs = {"update", "picoplayer", "dumps", "system volume information", "$recycle.bin"}
     for dirpath, dirnames, filenames in os.walk(sd_root):
         rel = Path(dirpath).relative_to(sd_root)
         if str(rel) == ".":
@@ -646,7 +652,7 @@ def scan_and_populate_sd(
 ) -> ScanStats:
     stats = ScanStats()
     cue_files: List[Path] = []
-    skip_dirs = {"update", "picoplayer", "system volume information", "$recycle.bin"}
+    skip_dirs = {"update", "picoplayer", "dumps", "system volume information", "$recycle.bin"}
 
     for dirpath, dirnames, filenames in os.walk(sd_root):
         rel = Path(dirpath).relative_to(sd_root)
@@ -889,10 +895,10 @@ def parse_redump_dat(dat_path: Path) -> RedumpDat:
 
 
 def scan_ps1_images(root: Path) -> List[Path]:
-    """Lista .cue/.bin/.img/.iso/.chd sob a raiz do SD (ignora ocultos/UPDATE/PicoPlayer)."""
+    """Lista .cue/.bin/.img/.iso/.chd sob a raiz do SD (ignora ocultos/UPDATE/PicoPlayer/Dumps)."""
     root = Path(root)
     found: List[Path] = []
-    skip_dirs = {"update", "picoplayer", "system volume information", "$recycle.bin"}
+    skip_dirs = {"update", "picoplayer", "dumps", "system volume information", "$recycle.bin"}
     for dirpath, dirnames, filenames in os.walk(root):
         rel = Path(dirpath).relative_to(root)
         if str(rel) == ".":
@@ -1274,7 +1280,23 @@ def _clamp_cfg(cfg: MenuConfigData) -> MenuConfigData:
         cfg.screensaver = max(10, min(3600, int(cfg.screensaver)))
     cfg.autostart = int(cfg.autostart) if int(cfg.autostart) in (0, 3, 5, 10) else 0
     cfg.ppskin = 1 if int(getattr(cfg, "ppskin", 0)) == 1 else 0
+    s = int(getattr(cfg, "snow", 1))
+    cfg.snow = 0 if s < 0 else (2 if s > 2 else s)
+    cfg.latest = str(getattr(cfg, "latest", "") or "").strip()[:15]
     return cfg
+
+
+def apply_release_season_default(cfg: MenuConfigData) -> bool:
+    """Mirror PicoMenu pmSettingsApplyReleaseSeasonDefault().
+
+    Promotes snow to SEASON_RELEASE_DEFAULT only when latest != SEASON_RELEASE_TAG.
+    """
+    _clamp_cfg(cfg)
+    if cfg.latest == SEASON_RELEASE_TAG:
+        return False
+    cfg.snow = SEASON_RELEASE_DEFAULT
+    cfg.latest = SEASON_RELEASE_TAG
+    return True
 
 
 def load_config_ini(sd_root: Path) -> MenuConfigData:
@@ -1295,7 +1317,7 @@ def load_config_ini(sd_root: Path) -> MenuConfigData:
                     setattr(cfg, kl, hv)
             elif kl in ("style", "wallpaper", "actopen", "actback", "lang", "screensaver",
                         "theme", "opt_overclock", "opt_edc", "opt_bootsector", "save_target",
-                        "autostart", "ppskin", "rev", "crc32"):
+                        "autostart", "ppskin", "snow", "rev", "crc32"):
                 try:
                     val = int(v, 0) if not (len(v) > 1 and v[0] == "0" and v[1].isdigit()) else int(v, 10)
                     if kl == "screensaver":
@@ -1305,6 +1327,10 @@ def load_config_ini(sd_root: Path) -> MenuConfigData:
                     setattr(cfg, kl, val)
                 except ValueError:
                     pass
+            elif kl == "latest":
+                lv = v.split("#", 1)[0].split(";", 1)[0].strip()
+                if lv:
+                    cfg.latest = lv[:15]
     except OSError:
         pass
     return _clamp_cfg(cfg)
@@ -1349,13 +1375,16 @@ def save_config_ini(sd_root: Path, cfg: MenuConfigData) -> Path:
     try:
         on_disk = load_config_ini(sd_root)
         cfg.rev = max(int(cfg.rev), int(on_disk.rev)) + 1
+        if not str(getattr(cfg, "latest", "") or "").strip() and on_disk.latest:
+            cfg.latest = on_disk.latest
     except OSError:
         cfg.rev = int(cfg.rev) + 1
     _clamp_cfg(cfg)
     body = _cfg_canonical_body(cfg)
     crc = _cfg_crc32(cfg)
     cfg.crc32 = crc
-    content = body + f"rev={cfg.rev}\n" + f"crc32=0x{crc:08X}\n"
+    latest_line = f"latest={cfg.latest}\n" if cfg.latest else ""
+    content = body + f"rev={cfg.rev}\n" + f"crc32=0x{crc:08X}\n" + f"snow={cfg.snow}\n" + latest_line
     # Atomic + LF-stable write (S4-A7): temp in same dir, fsync, replace.
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:

@@ -8,6 +8,7 @@
 #include "disc_image.h"
 #include "directory_listing.h"
 #include "drive_mechanics.h"
+#include "hardware/irq.h"
 #include "hardware/pwm.h"
 #include "hardware/sync.h"
 #include <hardware/i2c.h>
@@ -55,6 +56,13 @@ volatile bool picostation::g_savingCfg = false;
 uint8_t picostation::g_lastCheatMask[16] = {0};
 volatile uint32_t picostation::g_lastCheatMaskPos = 0;
 volatile bool picostation::g_settingLastCheats = false;
+volatile uint32_t picostation::g_sdioBufLen = 0;
+volatile uint16_t picostation::g_sdioLastWord = 0;
+volatile bool picostation::g_sdioAcceptData = false;
+volatile bool picostation::g_sdioBusy = false;
+volatile bool picostation::g_sdioInExec = false;
+volatile bool picostation::g_assetCacheDirty = false;
+volatile bool picostation::g_assetLoading = false;
 
 volatile unsigned int picostation::g_audioCtrlMode = audioControlModes::NORMAL;
 volatile bool picostation::g_audioMuted = false;
@@ -64,11 +72,15 @@ pseudoatomic<picostation::FileListingStates> picostation::g_fileListingState;
 pseudoatomic<uint32_t> picostation::g_fileArg;
 
 static unsigned int s_mechachonOffset;
+static unsigned int s_i2sDataOffset;
 unsigned int picostation::g_soctOffset;
 unsigned int picostation::g_subqOffset;
 
 static volatile uint8_t s_resetPending = 0;
-static volatile alarm_id_t s_subqAlarm = -1;
+static constexpr unsigned int c_subqHwAlarm = 0u;
+static spin_lock_t *s_subqAlarmLock = nullptr;
+static volatile int s_subqTargetSector = 0;
+static volatile bool s_subqPending = false;
 
 static picostation::PWMSettings pwmMechaconClock =
 {
@@ -150,7 +162,7 @@ static void __time_critical_func(interruptHandler)(unsigned int gpio, uint32_t e
         {
             if (events & GPIO_IRQ_LEVEL_LOW)
             {
-                lastLowEvent = time_us_64();
+                lastLowEvent = picostation::fastTimeUs64();
                 // Disable low signal edge detection
                 gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_LOW, false);
                 // Enable high signal edge detection
@@ -161,7 +173,7 @@ static void __time_critical_func(interruptHandler)(unsigned int gpio, uint32_t e
                 // Disable the rising edge detection
                 gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_HIGH, false);
 
-                const uint64_t c_now = time_us_64();
+                const uint64_t c_now = picostation::fastTimeUs64();
                 const uint64_t c_timeElapsed = c_now - lastLowEvent;
                 
                 if (c_timeElapsed >= 50000U)  // Debounce, only reset if the pin was low for more than 50000us(50 ms)
@@ -185,7 +197,7 @@ static void __time_critical_func(interruptHandler)(unsigned int gpio, uint32_t e
         {
             if (events & GPIO_IRQ_LEVEL_HIGH)
             {
-                lastLowEventDoor = time_us_64();
+                lastLowEventDoor = picostation::fastTimeUs64();
                 // Disable low signal edge detection
                 gpio_set_irq_enabled(Pin::DOOR, GPIO_IRQ_LEVEL_HIGH, false);
                 // Enable high signal edge detection
@@ -196,7 +208,7 @@ static void __time_critical_func(interruptHandler)(unsigned int gpio, uint32_t e
                 // Disable the rising edge detection
                 gpio_set_irq_enabled(Pin::DOOR, GPIO_IRQ_LEVEL_LOW, false);
 
-                const uint64_t c_now = time_us_64();
+                const uint64_t c_now = picostation::fastTimeUs64();
                 const uint64_t c_timeElapsed = c_now - lastLowEventDoor;
                 if (c_timeElapsed >= 50000U)  // Debounce, only reset if the pin was low for more than 50000us(50 ms)
                 {
@@ -224,19 +236,37 @@ static void __time_critical_func(mech_irq_hnd)()
 
 static void __time_critical_func(send_subq)(const int Sector)
 {
-    picostation::g_subqCallbacks = picostation::g_subqCallbacks + 1;
     if (m_mechCommand.getSoct())
     {
-        s_subqAlarm = -1;
         picostation::g_subqDelay = false;
         picostation::g_subqCallbacks = picostation::g_subqCallbacks - 1;
         return;
     }
     picostation::SubQ subq(&picostation::g_discImage);
     subq.start_subq(Sector);
-    s_subqAlarm = -1;
     picostation::g_subqDelay = false;
     picostation::g_subqCallbacks = picostation::g_subqCallbacks - 1;
+}
+
+static void __time_critical_func(subqTimerIrqHandler)()
+{
+    int sector = 0;
+    bool run = false;
+    const uint32_t irq = spin_lock_blocking(s_subqAlarmLock);
+    timer_hw->intr = (1u << c_subqHwAlarm);
+    hw_clear_bits(&timer_hw->intf, 1u << c_subqHwAlarm);
+    if (s_subqPending)
+    {
+        s_subqPending = false;
+        sector = s_subqTargetSector;
+        run = true;
+        picostation::g_subqCallbacks = picostation::g_subqCallbacks + 1;
+    }
+    spin_unlock(s_subqAlarmLock, irq);
+    if (run)
+    {
+        send_subq(sector);
+    }
 }
 
 [[noreturn]] void __time_critical_func(picostation::core0Entry)()
@@ -298,35 +328,31 @@ static void __time_critical_func(send_subq)(const int Sector)
             if (m_i2s.getSectorSending() == currentSector && !g_subqDelay)
             {
                 const uint64_t lastSectorTime = m_i2s.getLastSectorTime();
-                const uint64_t now = time_us_64();
+                const uint64_t now = picostation::fastTimeUs64();
                 const uint64_t elapsed = (lastSectorTime != 0 && now > lastSectorTime) ? (now - lastSectorTime) : 0;
-                const uint64_t delayUs = (elapsed < c_MaxSubqDelayTime) ? (c_MaxSubqDelayTime - elapsed) : 1;
+                uint32_t delayUs = (elapsed < c_MaxSubqDelayTime) ? static_cast<uint32_t>(c_MaxSubqDelayTime - elapsed) : 2u;
+                if (delayUs < 2u)
+                {
+                    delayUs = 2u;
+                }
 
-                const uint32_t irq = save_and_disable_interrupts();
+                const uint32_t irq = spin_lock_blocking(s_subqAlarmLock);
                 g_driveMechanics.moveToNextSector();
+                s_subqTargetSector = currentSector;
+                s_subqPending = true;
                 g_subqDelay = true;
 
-                const alarm_id_t alarm = add_alarm_in_us(
-                    delayUs,
-					[](alarm_id_t id, void *user_data) -> int64_t {
-						if (s_subqAlarm == id)
-						{
-							send_subq(static_cast<int>(reinterpret_cast<intptr_t>(user_data)));
-						}
-						return 0;
-					}, reinterpret_cast<void *>(static_cast<intptr_t>(currentSector)), true);
-
-                // Do not leave g_subqDelay stuck if the alarm pool is full.
-                if (alarm <= 0)
+                timer_hw->intr = (1u << c_subqHwAlarm);
+                hw_clear_bits(&timer_hw->intf, 1u << c_subqHwAlarm);
+                const uint32_t target = timer_hw->timerawl + delayUs;
+                timer_hw->alarm[c_subqHwAlarm] = target;
+                if ((timer_hw->armed & (1u << c_subqHwAlarm)) &&
+                    static_cast<int32_t>(target - timer_hw->timerawl) <= 0)
                 {
-                    s_subqAlarm = -1;
-                    g_subqDelay = false;
+                    timer_hw->armed = (1u << c_subqHwAlarm);
+                    hw_set_bits(&timer_hw->intf, 1u << c_subqHwAlarm);
                 }
-                else
-                {
-                    s_subqAlarm = alarm;
-                }
-                restore_interrupts(irq);
+                spin_unlock(s_subqAlarmLock, irq);
             }
         }
     }
@@ -410,37 +436,52 @@ void picostation::initHW()
     initPWM(&pwmDataClock);
     initPWM(&pwmLRClock);
 
-    uint32_t i2s_pio_offset = pio_add_program(PIOInstance::I2S_DATA, &i2s_data_program);
-    i2s_data_program_init(PIOInstance::I2S_DATA, SM::I2S_DATA, i2s_pio_offset, Pin::DA15, Pin::DA16);
+    s_i2sDataOffset = pio_add_program(PIOInstance::I2S_DATA, &i2s_data_program);
+    i2s_data_program_init(PIOInstance::I2S_DATA, SM::I2S_DATA, s_i2sDataOffset, Pin::DA15, Pin::DA16);
 
     s_mechachonOffset = pio_add_program(PIOInstance::MECHACON, &mechacon_program);
     mechacon_program_init(PIOInstance::MECHACON, SM::MECHACON, s_mechachonOffset, Pin::CMD_DATA);
 
     g_soctOffset = pio_add_program(PIOInstance::SOCT, &soct_program);
     g_subqOffset = pio_add_program(PIOInstance::SUBQ, &subq_program);
+    subq_program_init(PIOInstance::SUBQ, SM::SUBQ, g_subqOffset, Pin::SQSO, Pin::SQCK);
+    pio_sm_exec(PIOInstance::SUBQ, SM::SUBQ, pio_encode_set(pio_pins, 0));
 
     pio_sm_set_enabled(PIOInstance::I2S_DATA, SM::I2S_DATA, true);
     pwm_set_mask_enabled(enabledPwmMask());
 
-    uint64_t startTime = time_us_64();
     gpio_set_dir(Pin::RESET, GPIO_OUT);
     gpio_put(Pin::RESET, 0);
     sleep_ms(300);
     gpio_set_dir(Pin::RESET, GPIO_IN);
 
-    while ((time_us_64() - startTime) < 30000)
+    uint64_t waitStart = time_us_64();
+    uint64_t startTime = waitStart;
+    while (true)
     {
+        const uint64_t now = time_us_64();
         if (gpio_get(Pin::RESET) == 0)
         {
-            startTime = time_us_64();
+            startTime = now;
+        }
+        if ((now - startTime) >= 10000u || (now - waitStart) >= 500000u)
+        {
+            break;
         }
     }
 
-    while ((time_us_64() - startTime) < 30000)
+    waitStart = time_us_64();
+    startTime = waitStart;
+    while (true)
     {
+        const uint64_t now = time_us_64();
         if (gpio_get(Pin::CMD_CK) == 0)
         {
-            startTime = time_us_64();
+            startTime = now;
+        }
+        if ((now - startTime) >= 5000u || (now - waitStart) >= 200000u)
+        {
+            break;
         }
     }
 
@@ -456,6 +497,15 @@ void picostation::initHW()
     pio_interrupt_clear(PIOInstance::MECHACON, 0);
     irq_set_exclusive_handler(PIO0_IRQ_0, mech_irq_hnd);
     irq_set_enabled(PIO0_IRQ_0, true);
+
+    s_subqAlarmLock = spin_lock_init(spin_lock_claim_unused(true));
+    hardware_alarm_claim(c_subqHwAlarm);
+    timer_hw->armed = (1u << c_subqHwAlarm);
+    timer_hw->intr = (1u << c_subqHwAlarm);
+    hw_clear_bits(&timer_hw->intf, 1u << c_subqHwAlarm);
+    irq_set_exclusive_handler(TIMER_IRQ_0, subqTimerIrqHandler);
+    hw_set_bits(&timer_hw->inte, 1u << c_subqHwAlarm);
+    irq_set_enabled(TIMER_IRQ_0, true);
 
     g_coreReady[0] = false;
     g_coreReady[1] = false;
@@ -539,15 +589,29 @@ void __time_critical_func(picostation::setOverclock)(const bool enable)
 
 void __time_critical_func(picostation::cancelSubqAlarm)()
 {
-    const uint32_t irq = save_and_disable_interrupts();
-    const alarm_id_t pendingAlarm = s_subqAlarm;
-    s_subqAlarm = -1;
+    const uint32_t irq = spin_lock_blocking(s_subqAlarmLock);
+    s_subqPending = false;
+    timer_hw->armed = (1u << c_subqHwAlarm);
+    timer_hw->intr = (1u << c_subqHwAlarm);
+    hw_clear_bits(&timer_hw->intf, 1u << c_subqHwAlarm);
     g_subqDelay = false;
-    restore_interrupts(irq);
-    if (pendingAlarm >= 0)
-    {
-        cancel_alarm(pendingAlarm);
-    }
+    spin_unlock(s_subqAlarmLock, irq);
+}
+
+void picostation::resetI2sDataSm()
+{
+    pio_sm_set_enabled(PIOInstance::I2S_DATA, SM::I2S_DATA, false);
+    pio_sm_clear_fifos(PIOInstance::I2S_DATA, SM::I2S_DATA);
+    const uint32_t fdebug_sm_mask =
+        (1u << PIO_FDEBUG_TXOVER_LSB) |
+        (1u << PIO_FDEBUG_RXUNDER_LSB) |
+        (1u << PIO_FDEBUG_TXSTALL_LSB) |
+        (1u << PIO_FDEBUG_RXSTALL_LSB);
+    PIOInstance::I2S_DATA->fdebug = fdebug_sm_mask << SM::I2S_DATA;
+    pio_sm_restart(PIOInstance::I2S_DATA, SM::I2S_DATA);
+    pio_sm_clkdiv_restart(PIOInstance::I2S_DATA, SM::I2S_DATA);
+    pio_sm_exec(PIOInstance::I2S_DATA, SM::I2S_DATA, pio_encode_jmp(s_i2sDataOffset));
+    pio_sm_set_enabled(PIOInstance::I2S_DATA, SM::I2S_DATA, true);
 }
 
 void __time_critical_func(picostation::requestHardReset)()
@@ -566,6 +630,10 @@ void picostation::reset(const uint8_t resetMode)
         gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_LOW, false);
         gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_HIGH, false);
     }
+    // Silence HC05 command ingress before touching state or pulsing /RESET
+    gpio_set_irq_enabled(Pin::XLAT, GPIO_IRQ_EDGE_FALL, false);
+    irq_set_enabled(PIO0_IRQ_0, false);
+    pio_sm_set_enabled(PIOInstance::MECHACON, SM::MECHACON, false);
     cancelSubqAlarm();
     m_i2s.i2s_set_state(0);
     pio_sm_set_enabled(PIOInstance::SUBQ, SM::SUBQ, false);
@@ -576,8 +644,6 @@ void picostation::reset(const uint8_t resetMode)
     pio_sm_clear_fifos(PIOInstance::SOCT, SM::SOCT);
     pio_sm_clear_fifos(PIOInstance::SUBQ, SM::SUBQ);
 
-    g_targetPlaybackSpeed = 1;
-    updatePlaybackSpeed();
     g_audioCtrlMode = audioControlModes::NORMAL;
     g_audioMuted = false;
     g_audioAttenuated = false;
@@ -603,12 +669,17 @@ void picostation::reset(const uint8_t resetMode)
         if (!g_ioIdleAck)
         {
             mechacon_program_init(PIOInstance::MECHACON, SM::MECHACON, s_mechachonOffset, Pin::CMD_DATA);
+            pio_sm_clear_fifos(PIOInstance::MECHACON, SM::MECHACON);
+            pio_interrupt_clear(PIOInstance::MECHACON, 0);
             pio_sm_set_enabled(PIOInstance::MECHACON, SM::MECHACON, true);
             g_subqDelay = false;
             m_mechCommand.setSoct(false);
             gpio_put(Pin::SCOR, 0);
             gpio_put(Pin::SQSO, 0);
             m_mechCommand.resetBootSectorPattern();
+            irq_set_enabled(PIO0_IRQ_0, true);
+            gpio_acknowledge_irq(Pin::XLAT, GPIO_IRQ_EDGE_FALL);
+            gpio_set_irq_enabled(Pin::XLAT, GPIO_IRQ_EDGE_FALL, true);
             g_ioQuiesce = false;
             __dmb();
             return;
@@ -627,6 +698,17 @@ void picostation::reset(const uint8_t resetMode)
             picostation::unlockFileCmd(irq);
         }
         g_picoAudio.deactivate();
+        picostation::DirectoryListing::closeSdioIfOpen();
+        {
+            const uint32_t sdioIrq = picostation::lockFileCmd();
+            picostation::g_sdioAcceptData = false;
+            picostation::g_sdioBusy = false;
+            picostation::g_sdioInExec = false;
+            picostation::g_sdioBufLen = 0;
+            picostation::g_assetCacheDirty = true;
+            picostation::g_assetLoading = false;
+            picostation::unlockFileCmd(sdioIrq);
+        }
         g_discImage.unload();
         if (!picostation::DirectoryListing::isSdPresent() || picostation::DirectoryListing::needsRemount())
         {
@@ -662,12 +744,17 @@ void picostation::reset(const uint8_t resetMode)
         if (!g_ioIdleAck)
         {
             mechacon_program_init(PIOInstance::MECHACON, SM::MECHACON, s_mechachonOffset, Pin::CMD_DATA);
+            pio_sm_clear_fifos(PIOInstance::MECHACON, SM::MECHACON);
+            pio_interrupt_clear(PIOInstance::MECHACON, 0);
             pio_sm_set_enabled(PIOInstance::MECHACON, SM::MECHACON, true);
             g_subqDelay = false;
             m_mechCommand.setSoct(false);
             gpio_put(Pin::SCOR, 0);
             gpio_put(Pin::SQSO, 0);
             m_mechCommand.resetBootSectorPattern();
+            irq_set_enabled(PIO0_IRQ_0, true);
+            gpio_acknowledge_irq(Pin::XLAT, GPIO_IRQ_EDGE_FALL);
+            gpio_set_irq_enabled(Pin::XLAT, GPIO_IRQ_EDGE_FALL, true);
             g_ioQuiesce = false;
             __dmb();
             gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_HIGH, false);
@@ -675,21 +762,6 @@ void picostation::reset(const uint8_t resetMode)
             return;
         }
     }
-
-    mechacon_program_init(PIOInstance::MECHACON, SM::MECHACON, s_mechachonOffset, Pin::CMD_DATA);
-    g_subqDelay = false;
-    m_mechCommand.setSoct(false);
-
-    gpio_put(Pin::SCOR, 0);
-    gpio_put(Pin::SQSO, 0);
-	g_driveMechanics.resetDrive();
-	m_i2s.reinitI2S();
-    if (resetMode != 3)
-    {
-        g_discImage.set_skip_bootsector(false);
-    }
-    m_mechCommand.resetBootSectorPattern();
-    ModChip::requestReset();
 
     if (resetMode == 3)
     {
@@ -700,30 +772,69 @@ void picostation::reset(const uint8_t resetMode)
         sleep_ms(200);
         gpio_set_dir(Pin::RESET, GPIO_IN);
     }
-	
-	uint64_t startTime = time_us_64();
-	
-	while ((time_us_64() - startTime) < 30000)
-	{
-		if (gpio_get(Pin::RESET) == 0)
-		{
-			startTime = time_us_64();
-		}
-	}
-	
-	while ((time_us_64() - startTime) < 30000)
-	{
-		if (gpio_get(Pin::CMD_CK) == 0)
-		{
-			startTime = time_us_64();
-		}
-	}
-	
+
+    const uint64_t resetStableUs = (resetMode == 3) ? 10000u : 30000u;
+    uint64_t waitStart = time_us_64();
+    uint64_t startTime = waitStart;
+    while (true)
+    {
+        const uint64_t now = time_us_64();
+        if (gpio_get(Pin::RESET) == 0)
+        {
+            startTime = now;
+        }
+        if ((now - startTime) >= resetStableUs || (now - waitStart) >= 500000u)
+        {
+            break;
+        }
+    }
+
+    // Re-arm all RP2040/drive/I2S/SENS state AFTER /RESET releases (XLAT, PIO0_IRQ_0
+    // and MECHACON SM remain disabled so floating HC05 lines cannot inject garbage).
+    mechacon_program_init(PIOInstance::MECHACON, SM::MECHACON, s_mechachonOffset, Pin::CMD_DATA);
+    subq_program_init(PIOInstance::SUBQ, SM::SUBQ, g_subqOffset, Pin::SQSO, Pin::SQCK);
+    pio_sm_exec(PIOInstance::SUBQ, SM::SUBQ, pio_encode_set(pio_pins, 0));
+    g_subqDelay = false;
+    m_mechCommand.setSoct(false);
+    m_mechCommand.resetSens();
+
+    gpio_put(Pin::SCOR, 0);
+    g_driveMechanics.resetDrive();
+    m_i2s.reinitI2S();
+    g_targetPlaybackSpeed = 1;
+    updatePlaybackSpeed();
+    if (resetMode != 3)
+    {
+        g_discImage.set_skip_bootsector(false);
+    }
+    m_mechCommand.resetBootSectorPattern();
+    ModChip::requestReset();
+
+    waitStart = time_us_64();
+    startTime = waitStart;
+    while (true)
+    {
+        const uint64_t now = time_us_64();
+        if (gpio_get(Pin::CMD_CK) == 0)
+        {
+            startTime = now;
+        }
+        if ((now - startTime) >= 5000u || (now - waitStart) >= 200000u)
+        {
+            break;
+        }
+    }
+
+    pio_sm_clear_fifos(PIOInstance::MECHACON, SM::MECHACON);
+    pio_interrupt_clear(PIOInstance::MECHACON, 0);
     pio_sm_set_enabled(PIOInstance::MECHACON, SM::MECHACON, true);
+    irq_set_enabled(PIO0_IRQ_0, true);
+    gpio_acknowledge_irq(Pin::XLAT, GPIO_IRQ_EDGE_FALL);
+    gpio_set_irq_enabled(Pin::XLAT, GPIO_IRQ_EDGE_FALL, true);
     g_ioQuiesce = false;
     __dmb();
-    
-	gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_HIGH, false);
-	gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_LOW, true);
+
+    gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_HIGH, false);
+    gpio_set_irq_enabled(Pin::RESET, GPIO_IRQ_LEVEL_LOW, true);
 }
 

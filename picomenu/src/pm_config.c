@@ -121,7 +121,8 @@ void pmConfigInitDefaults(void) {
     g_cfg.saveTarget     = 0u; /* SD (config.ini) */
     g_cfg.autostartSec   = 0u; /* 0=off, 3, 5, 10 */
     g_cfg.ppSkin         = 0u; /* 0=PU-20, 1=Studio Prata */
-    g_cfg.snow           = true;
+    g_cfg.snow           = PM_SEASON_CHRISTMAS;
+    g_cfg.latest[0]      = '\0';
     g_cfg.rev            = 0u;
     g_cfg.crc32          = 0u;
     g_cfg.wallpaperAvailable = false;
@@ -221,8 +222,9 @@ void pmConfigLoad(void) {
                 g_cfg.ppSkin = (v == 1u) ? 1u : 0u;
             }
             if (pmParseKeyNumber(cfgText, "snow", &v)) {
-                g_cfg.snow = (v != 0u);
+                g_cfg.snow = (v < (uint32_t)PM_SEASON_COUNT) ? (uint8_t)v : (uint8_t)(PM_SEASON_COUNT - 1);
             }
+            pmParseKeyString(cfgText, "latest", g_cfg.latest, sizeof(g_cfg.latest));
             if (pmParseKeyNumber(cfgText, "rev", &v)) g_cfg.rev = v;
             if (pmParseKeyNumber(cfgText, "crc32", &v)) g_cfg.crc32 = v;
             break;
@@ -349,6 +351,38 @@ bool pmParseKeyNumber(const char *text, const char *key, uint32_t *outVal) {
                     *outVal = val;
                     return true;
                 }
+            }
+        }
+        p = lineEnd;
+    }
+    return false;
+}
+
+bool pmParseKeyString(const char *text, const char *key, char *outBuf, size_t outSize) {
+    if (!text || !key || !outBuf || outSize < 2u) return false;
+    size_t klen = strlen(key);
+    const char *p = text;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!*p) break;
+        const char *lineEnd = p;
+        while (*lineEnd && *lineEnd != '\n' && *lineEnd != '\r') lineEnd++;
+
+        if (strncmp(p, key, klen) == 0) {
+            const char *v = p + klen;
+            while (v < lineEnd && (*v == ' ' || *v == '\t')) v++;
+            if (v < lineEnd && *v == '=') {
+                v++;
+                while (v < lineEnd && (*v == ' ' || *v == '\t')) v++;
+                const char *end = v;
+                while (end < lineEnd && *end != '#' && *end != ';') end++;
+                while (end > v && (end[-1] == ' ' || end[-1] == '\t')) end--;
+                size_t len = (size_t)(end - v);
+                if (len == 0u) return false;
+                if (len >= outSize) len = outSize - 1u;
+                memcpy(outBuf, v, len);
+                outBuf[len] = '\0';
+                return true;
             }
         }
         p = lineEnd;
