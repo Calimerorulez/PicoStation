@@ -42,7 +42,7 @@ Ao selecionar um arquivo `.cue`, o menu de opções oferece:
 O atalho **`SELECT`** na pasta raiz abre o modal centralizado **Ferramentas**, reunindo todos os utilitários nativos do PicoMenu:
 
 1. **Gerenciador de Memory Cards (`pm_mcman.c` + `pm_mcbackup.c`):**
-   - Visual baseado no gerenciador da BIOS do PS1 rodando a **`60 FPS`**, exibindo Slot 1 e Slot 2 com ícones, títulos, blocos ocupados/livres e **detecção automática de inserção/remoção (hot-plug)** — ao remover o cartão, o slot é limpo imediatamente.
+   - Visual baseado no gerenciador da BIOS do PS1, exibindo Slot 1 e Slot 2 com ícones, títulos, blocos ocupados/livres e **detecção automática de inserção/remoção (hot-plug)** — ao remover o cartão, o slot é limpo imediatamente.
    - **Cópia multi-bloco com realocação estilo BIOS:** encontra automaticamente `N` blocos livres no cartão de destino e remapeia a cadeia (`0x51`/`0x52`/`0x53` + checksum XOR), preservando os saves já presentes.
    - **Seleção múltipla (`□`) e Mover atômico:** marque vários saves com `□` para copiar/operar em lote; `←`/`→` alterna entre slots e `L1`/`R1` percorre a lista rapidamente.
    - **Backup para o SD / Restaurar do SD / Apagar Backup:** integrados diretamente ao menu de ações do slot ativo, gravando e restaurando arquivos `.mcr` em `SD:/Dumps/MemoryCards/` com validação de integridade do diretório antes de escrever (gravação de dados primeiro, diretório por último).
