@@ -314,10 +314,10 @@ void pmSysInfoDraw(DMAChain *chain, const TextureInfo *fontTex, const TextureInf
         const PicoSysInfoPacket *p = &s_sys.pico;
         const char *chip  = (p->chipId == 1u) ? "RP2350" : "RP2040";
         const char *board = (p->boardId == 1u) ? "PU-8" : "PU-18";
-        const char *oc    = (p->overclockBuild != 0u) ? "OC" : (pmLangCurrent() == PM_LANG_NL ? "Normaal" : "Stock");
+        const char *oc    = (p->overclockBuild != 0u) ? "OC" : (pmLangCurrent() == PM_LANG_NL ? "Std." : "Stock");
         const char *scex  = (p->scexRegion == 0u) ? "SCEA" :
                             (p->scexRegion == 1u) ? "SCEE" :
-                            (p->scexRegion == 2u) ? "SCEI" : (pmLangCurrent() == PM_LANG_NL ? "Universeel" : "Universal");
+                            (p->scexRegion == 2u) ? "SCEI" : (pmLangCurrent() == PM_LANG_NL ? "Univ." : "Universal");
         const char *fsStr = (p->sdFsType == 1u) ? "FAT12" :
                             (p->sdFsType == 2u) ? "FAT16" :
                             (p->sdFsType == 3u) ? "FAT32" :
